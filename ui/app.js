@@ -278,9 +278,9 @@ window.__got_on_update_available = function (info) {
   const cta = document.getElementById("update-banner-cta");
   if (!banner || !txt || !cta) return;
   txt.textContent = info.mode_exe
-    ? `Nouvelle mise à jour ${info.version} disponible — cliquer pour installer et redémarrer.`
-    : `Nouvelle mise à jour ${info.version} disponible (auto-installation active en version .exe).`;
-  cta.textContent = info.mode_exe ? "Mettre à jour" : "Voir";
+    ? `MISE À JOUR DISPONIBLE (${info.version}) — Cliquer ici pour télécharger, installer et redémarrer automatiquement.`
+    : `MISE À JOUR DISPONIBLE (${info.version}) — Auto-installation active dans la version compilée (.exe).`;
+  cta.textContent = info.mode_exe ? "Mettre à jour maintenant" : "Mode script";
   banner.style.display = "flex";
 };
 

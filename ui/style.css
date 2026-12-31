@@ -151,33 +151,61 @@ html, body {
   color: #fff;
 }
 
-/* Bannière de mise à jour en direct */
+/* Bannière de mise à jour en direct (très visible) */
+@keyframes pulse-maj {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.85); }
+}
 .update-banner {
-  background: linear-gradient(90deg, rgba(94, 126, 153, 0.25), rgba(20, 24, 30, 0.95));
-  border-bottom: 1px solid var(--accent);
-  padding: 7px 14px;
+  background: linear-gradient(90deg, #b85d14, #d97a1a 55%, #b85d14);
+  border-top: 1px solid #f5b963;
+  border-bottom: 2px solid #f5b963;
+  padding: 11px 18px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  font-size: 12px;
+  gap: 14px;
+  font-size: 13px;
+  font-weight: 700;
   color: #fff;
+  letter-spacing: .2px;
   cursor: pointer;
   flex-shrink: 0;
+  box-shadow: 0 3px 14px rgba(217, 122, 26, 0.45);
 }
 .update-banner:hover {
-  background: linear-gradient(90deg, rgba(94, 126, 153, 0.38), rgba(25, 31, 39, 0.98));
+  background: linear-gradient(90deg, #cc6918, #e68824 55%, #cc6918);
+}
+.update-banner-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.update-banner-dot {
+  width: 9px;
+  height: 9px;
+  background: #fff3d6;
+  flex-shrink: 0;
+  clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+  animation: pulse-maj 1.4s ease-in-out infinite;
 }
 .update-banner-cta {
-  padding: 3px 10px;
-  background: var(--accent);
-  color: #0b0c0e;
-  font-size: 10px;
+  padding: 6px 16px;
+  background: #101317;
+  color: #ffd38a;
+  border: 1px solid #ffd38a;
+  font-size: 11px;
   font-weight: 800;
   text-transform: uppercase;
-  letter-spacing: .7px;
+  letter-spacing: .9px;
   clip-path: var(--chamfer-badge);
   flex-shrink: 0;
+}
+.update-banner:hover .update-banner-cta {
+  background: #fff;
+  color: #101317;
+  border-color: #fff;
 }
 
 /* Bannière prochaine mission MilSim */

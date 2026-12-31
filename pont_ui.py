@@ -71,7 +71,7 @@ from requete_a2s import interroger_info_a2s, interroger_joueurs_a2s
 from themes_got import options_themes
 from verification_maj import lire_etat_maj_en_cache, verifier_maj_mods
 
-VERSION_LAUNCHER = "v3.2.1-web"
+VERSION_LAUNCHER = "v3.2.2-web"
 INTERVALLE_SECOURS_SEC = 8.0
 
 

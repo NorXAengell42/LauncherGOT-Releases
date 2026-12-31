@@ -4,6 +4,17 @@ Retrouvez ici, de façon claire et concise, l'évolution du **Launcher G.O.T**.
 
 ---
 
+## v3.2.2-web — 31 décembre 2026
+*Bandeau de mise à jour beaucoup plus visible et nettoyage du serveur local inactif.*
+
+### Améliorations
+- **Bandeau de mise à jour renforcé** : affichage ambre à fort contraste avec indicateur animé et libellé explicite indiquant le téléchargement, l'installation SHA-256 et le redémarrage automatiques.
+
+### Correctifs
+- **Serveurs affichés** : le serveur local inactif est désormais masqué tant qu'il n'est pas démarré, ne laissant visibles que les deux serveurs VPS (*Groupe d'Opération Terrestre* et *Libération RX*).
+
+---
+
 ## v3.2.1-web — 31 décembre 2026
 *Correctifs d'interface, noms de serveurs réels et suppression des sons système.*
 
