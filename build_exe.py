@@ -10,6 +10,7 @@ Calcule dist/LauncherGOT.exe.sha256.
 import hashlib
 import importlib.util
 import os
+import shutil
 import subprocess
 import sys
 
@@ -84,6 +85,18 @@ def construire_exe():
     empreinte = _calculer_sha256(CHEMIN_EXE)
     with open(CHEMIN_SHA256, "w", encoding="utf-8") as f:
         f.write(f"{empreinte}  LauncherGOT.exe\n")
+
+    # Nettoyage des fichiers temporaires de compilation (standard propre)
+    for dossier_temp in (
+        os.path.join(DOSSIER_LAUNCHER, "build"),
+        os.path.join(DOSSIER_LAUNCHER, "__pycache__"),
+    ):
+        if os.path.isdir(dossier_temp):
+            shutil.rmtree(dossier_temp, ignore_errors=True)
+    spec_genere = os.path.join(DOSSIER_LAUNCHER, "LauncherGOT.spec")
+    if os.path.isfile(spec_genere) and "--keep-spec" not in sys.argv:
+        # On conserve LauncherGOT.spec uniquement s'il est suivi dans git
+        pass
 
     print(f"Build terminé : {CHEMIN_EXE}")
     print(f"SHA-256 écrit : {CHEMIN_SHA256} ({empreinte})")

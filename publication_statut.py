@@ -427,7 +427,7 @@ def lister_activations_admin():
 
 
 def decider_activation_admin(request_id, action):
-    """Exécute valider / refuser / revoquer / supprimer sur une demande d'activation."""
+    """Exécute valider / refuser / revoquer / bannir / debannir / supprimer sur une demande d'activation."""
     return _appel_admin_json(
         "/api/admin/activations/decider",
         method="POST",

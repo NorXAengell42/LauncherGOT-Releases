@@ -96,6 +96,12 @@ if %errorlevel% neq 0 (
 )
 
 echo.
+echo [Nettoyage] Suppression des fichiers temporaires de compilation (.venv_build, build, caches)...
+if exist ".venv_build" rmdir /s /q ".venv_build"
+if exist "build" rmdir /s /q "build"
+if exist "__pycache__" rmdir /s /q "__pycache__"
+
+echo.
 echo ============================================================
 echo   SUCCES ! Votre exécutable est prêt :
 echo     %~dp0dist\LauncherGOT.exe

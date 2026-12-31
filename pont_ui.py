@@ -11,6 +11,7 @@ import os
 import sys
 import threading
 import time
+import urllib.request
 import webbrowser
 
 try:
@@ -338,6 +339,7 @@ class ApiLauncherGOT:
                 "statut": res.get("statut", "non_active"),
                 "empreinte_courte": res.get("empreinte_courte", ""),
                 "a_jeton": res.get("statut") == "approuve",
+                "retry_after": int(res.get("retry_after") or 0),
                 "message": res.get("message") or res.get("erreur") or "",
             }
             out = dict(self._etat_activation)
@@ -514,8 +516,43 @@ class ApiLauncherGOT:
             "ping_ms": ping_ms,
             "pret": pret,
             "steam_ok": steam_est_lance(),
+            "prochaine_mission": self._recuperer_resume_mission(),
         }
         self._executer_js("__got_on_serveur", payload)
+
+    def _recuperer_resume_mission(self):
+        """Récupère le résumé public de la prochaine mission MilSim et compare les mods locaux."""
+        url_statut = (self.config.get("url_statut_distant") or "").strip().rstrip("/")
+        if not url_statut:
+            return None
+        url_base = url_statut[: -len("/api/statut")] if url_statut.endswith("/api/statut") else url_statut
+        try:
+            req = urllib.request.Request(
+                f"{url_base}/api/mission_milsim/resume",
+                headers={"User-Agent": "GOT-Launcher/3.2"},
+            )
+            with urllib.request.urlopen(req, timeout=3.0) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+        except Exception:
+            return None
+        mission = data.get("prochaine_mission") if isinstance(data, dict) else None
+        if not isinstance(mission, dict) or not mission.get("nom_fichier"):
+            return None
+        mods_requis = [str(m).strip().lstrip("@") for m in (mission.get("mods_requis") or []) if str(m).strip()]
+        with self._verrou:
+            locaux = set(self.mods_par_id.keys())
+        mission["mods_requis"] = mods_requis
+        mission["mods_manquants"] = [m for m in mods_requis if m not in locaux]
+        return mission
+
+    def installer_mods_manquants_mission(self, ids_manquants):
+        """Ouvre les fiches Steam Workshop des mods manquants pour la prochaine mission."""
+        for mid in ids_manquants or []:
+            propre = str(mid or "").strip().lstrip("@")
+            if propre.isdigit():
+                ouvrir_mod_steam(propre)
+        ouvrir_telechargements_steam()
+        return True
 
     def _traiter_statut_serveur(self, statut, erreur):
         with self._verrou:

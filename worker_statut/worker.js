@@ -22,8 +22,8 @@ const ENTETES_CORS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
   "Access-Control-Allow-Headers":
-    "Content-Type, Authorization, X-Mission-Filename, X-Mission-Title, X-Mission-Author, X-Briefing-Id, X-Mission-Sha256, X-Request-Id, X-Request-Secret, X-Empreinte-Hash",
-  "Access-Control-Expose-Headers": "X-Mission-Filename, X-Mission-Sha256",
+    "Content-Type, Authorization, X-Mission-Filename, X-Mission-Title, X-Mission-Author, X-Briefing-Id, X-Mission-Sha256, X-Mission-Addons, X-Request-Id, X-Request-Secret, X-Empreinte-Hash",
+  "Access-Control-Expose-Headers": "X-Mission-Filename, X-Mission-Sha256, X-Mission-Addons",
 };
 
 const TAILLE_MAX_PBO = 25 * 1024 * 1024;
@@ -32,6 +32,11 @@ const CLE_MISSION_META = "mission_milsim_meta";
 const PREFIXE_MISSION_CHUNK = "mission_milsim_chunk_";
 const CLE_SERVEURS_PRIVES = "serveurs_prives";
 const CLE_ACTIVATIONS = "activations";
+const CLE_ANTISPAM_IP = "antispam_activation_ip";
+const COOLDOWN_DEMANDE_MS = 60 * 1000;
+const FENETRE_ANTISPAM_MS = 60 * 60 * 1000;
+const MAX_DEMANDES_PAR_HEURE_EMPREINTE = 5;
+const MAX_DEMANDES_PAR_HEURE_IP = 15;
 
 const STATUT_INITIAL = {
   version_api: 3,
@@ -443,6 +448,15 @@ export class StatutHub {
       }
 
       if (existant) {
+        if (existant.statut === "banni") {
+          return reponseJson({
+            ok: false,
+            request_id: existant.request_id,
+            statut: "banni",
+            empreinte_courte: existant.empreinte_courte,
+            erreur: "Cet appareil a été banni par un administrateur.",
+          }, 403);
+        }
         if (existant.statut === "approuve") {
           return reponseJson({
             ok: true,
@@ -452,28 +466,84 @@ export class StatutHub {
             message: "Cet appareil est déjà activé.",
           }, 200);
         }
+      }
+
+      // Anti-spam global par IP (fenêtre glissante d'1 heure)
+      const maintenantMs = Date.now();
+      const antispamIp = ipIndicative
+        ? { ...((await this.state.storage.get(CLE_ANTISPAM_IP)) || {}) }
+        : null;
+      if (antispamIp && ipIndicative) {
+        const historiqueIp = (Array.isArray(antispamIp[ipIndicative]) ? antispamIp[ipIndicative] : [])
+          .filter((ts) => Number.isFinite(ts) && maintenantMs - ts < FENETRE_ANTISPAM_MS);
+        if (historiqueIp.length >= MAX_DEMANDES_PAR_HEURE_IP) {
+          const plusAncien = Math.min(...historiqueIp);
+          const retryAfter = Math.max(1, Math.ceil((FENETRE_ANTISPAM_MS - (maintenantMs - plusAncien)) / 1000));
+          return reponseJson({
+            ok: false,
+            statut: existant ? existant.statut : "non_active",
+            empreinte_courte: existant ? existant.empreinte_courte : empreinteCourte,
+            retry_after: retryAfter,
+            erreur: `Trop de demandes depuis cette connexion. Réessaye dans ${retryAfter} s.`,
+          }, 429);
+        }
+        historiqueIp.push(maintenantMs);
+        antispamIp[ipIndicative] = historiqueIp;
+      }
+
+      if (existant) {
+        // Cooldown anti-spam par appareil
+        const dernierMs = existant.demande_le ? Date.parse(existant.demande_le) : 0;
+        if (Number.isFinite(dernierMs) && dernierMs > 0 && maintenantMs - dernierMs < COOLDOWN_DEMANDE_MS) {
+          const retryAfter = Math.max(1, Math.ceil((COOLDOWN_DEMANDE_MS - (maintenantMs - dernierMs)) / 1000));
+          return reponseJson({
+            ok: false,
+            request_id: existant.request_id,
+            statut: existant.statut,
+            empreinte_courte: existant.empreinte_courte,
+            retry_after: retryAfter,
+            erreur: `Patiente ${retryAfter} s avant de renvoyer une demande.`,
+          }, 429);
+        }
+        // Quota horaire par appareil
+        const fenetreDebutMs = existant.fenetre_debut_le ? Date.parse(existant.fenetre_debut_le) : 0;
+        let nbDemandesHeure = Number(existant.nb_demandes_heure || 0);
+        if (!Number.isFinite(fenetreDebutMs) || fenetreDebutMs <= 0 || maintenantMs - fenetreDebutMs >= FENETRE_ANTISPAM_MS) {
+          existant.fenetre_debut_le = maintenant;
+          nbDemandesHeure = 0;
+        }
+        if (nbDemandesHeure >= MAX_DEMANDES_PAR_HEURE_EMPREINTE) {
+          const debutActuel = Date.parse(existant.fenetre_debut_le);
+          const retryAfter = Math.max(1, Math.ceil((FENETRE_ANTISPAM_MS - (maintenantMs - debutActuel)) / 1000));
+          return reponseJson({
+            ok: false,
+            request_id: existant.request_id,
+            statut: existant.statut,
+            empreinte_courte: existant.empreinte_courte,
+            retry_after: retryAfter,
+            erreur: `Limite horaire atteinte pour cet appareil. Réessaye dans ${retryAfter} s.`,
+          }, 429);
+        }
+        existant.nb_demandes_heure = nbDemandesHeure + 1;
+
         if (existant.statut === "en_attente") {
           existant.profil_arma = profilArma;
           existant.version_launcher = versionLauncher;
           existant.ip_indicative = ipIndicative;
           existant.demande_le = maintenant;
           // Ne pas remplacer le secret si une demande légitime est déjà en attente
-          if (egaliteTempsConstant(existant.secret_demande_hash || "", secretDemandeHash)) {
-            await this.state.storage.put(CLE_ACTIVATIONS, activations);
-            return reponseJson({
-              ok: true,
-              request_id: existant.request_id,
-              statut: "en_attente",
-              empreinte_courte: existant.empreinte_courte,
-            }, 200);
+          if (!egaliteTempsConstant(existant.secret_demande_hash || "", secretDemandeHash)) {
+            existant.secret_demande_hash = secretDemandeHash;
           }
-          existant.secret_demande_hash = secretDemandeHash;
+          this.activations = activations;
           await this.state.storage.put(CLE_ACTIVATIONS, activations);
+          if (antispamIp) await this.state.storage.put(CLE_ANTISPAM_IP, antispamIp);
           return reponseJson({
             ok: true,
             request_id: existant.request_id,
             statut: "en_attente",
             empreinte_courte: existant.empreinte_courte,
+            retry_after: Math.ceil(COOLDOWN_DEMANDE_MS / 1000),
           }, 200);
         }
         // Si refusé ou révoqué, on réouvre proprement une demande en attente
@@ -488,11 +558,13 @@ export class StatutHub {
         existant.decide_le = "";
         this.activations = activations;
         await this.state.storage.put(CLE_ACTIVATIONS, activations);
+        if (antispamIp) await this.state.storage.put(CLE_ANTISPAM_IP, antispamIp);
         return reponseJson({
           ok: true,
           request_id: existant.request_id,
           statut: "en_attente",
           empreinte_courte: existant.empreinte_courte,
+          retry_after: Math.ceil(COOLDOWN_DEMANDE_MS / 1000),
         }, 200);
       }
 
@@ -511,15 +583,19 @@ export class StatutHub {
         demande_le: maintenant,
         decide_le: "",
         dernier_vu_le: "",
+        fenetre_debut_le: maintenant,
+        nb_demandes_heure: 1,
       };
       this.activations = activations;
       await this.state.storage.put(CLE_ACTIVATIONS, activations);
+      if (antispamIp) await this.state.storage.put(CLE_ANTISPAM_IP, antispamIp);
 
       return reponseJson({
         ok: true,
         request_id: requestId,
         statut: "en_attente",
         empreinte_courte: empreinteCourte,
+        retry_after: Math.ceil(COOLDOWN_DEMANDE_MS / 1000),
       }, 201);
     }
 
@@ -616,7 +692,7 @@ export class StatutHub {
       const liste = Object.values(activations)
         .filter((x) => x && typeof x === "object")
         .sort((a, b) => {
-          const ordre = { en_attente: 0, approuve: 1, revoque: 2, refuse: 3 };
+          const ordre = { en_attente: 0, approuve: 1, revoque: 2, refuse: 3, banni: 4 };
           const d = (ordre[a.statut] ?? 9) - (ordre[b.statut] ?? 9);
           if (d !== 0) return d;
           return String(b.demande_le || "").localeCompare(String(a.demande_le || ""));
@@ -656,14 +732,25 @@ export class StatutHub {
         this._diffuserWs({ type: "activation_maj", request_id: requestId, statut: "approuve" });
         return reponseJson({ ok: true, activation: vueAdminActivation(item) }, 200);
       }
-      if (action === "refuser" || action === "revoquer") {
-        item.statut = action === "refuser" ? "refuse" : "revoque";
+      if (action === "refuser" || action === "revoquer" || action === "bannir") {
+        item.statut = action === "refuser" ? "refuse" : (action === "bannir" ? "banni" : "revoque");
         item.jeton_hash = "";
         item.jeton_a_livrer = "";
         item.decide_le = maintenant;
         this.activations = activations;
         await this.state.storage.put(CLE_ACTIVATIONS, activations);
         this._diffuserWs({ type: "activation_maj", request_id: requestId, statut: item.statut });
+        return reponseJson({ ok: true, activation: vueAdminActivation(item) }, 200);
+      }
+      if (action === "debannir") {
+        if (item.statut !== "banni") {
+          return reponseJson({ ok: false, erreur: "Cet appareil n'est pas banni" }, 400);
+        }
+        item.statut = "refuse";
+        item.decide_le = maintenant;
+        this.activations = activations;
+        await this.state.storage.put(CLE_ACTIVATIONS, activations);
+        this._diffuserWs({ type: "activation_maj", request_id: requestId, statut: "refuse" });
         return reponseJson({ ok: true, activation: vueAdminActivation(item) }, 200);
       }
       if (action === "supprimer") {
@@ -699,6 +786,28 @@ export class StatutHub {
         diffuse_le: new Date().toISOString(),
       });
       return reponseJson({ ok: true, version, clients_notifies: clients }, 200);
+    }
+
+    // -------------------- MISSION MILSIM : RÉSUMÉ PUBLIC (LAUNCHER) --------------------
+    if (request.method === "GET" && url.pathname === "/api/mission_milsim/resume") {
+      const meta = (await this.state.storage.get(CLE_MISSION_META)) || null;
+      if (!meta || !meta.nom_fichier) {
+        return reponseJson({ ok: true, prochaine_mission: null }, 200);
+      }
+      const addons = Array.isArray(meta.addons) ? meta.addons.slice(0, 200) : [];
+      const modsRequis = Array.isArray(meta.mods_requis) ? meta.mods_requis.slice(0, 200) : [];
+      return reponseJson({
+        ok: true,
+        prochaine_mission: {
+          titre: String(meta.titre || meta.nom_fichier.replace(/\.pbo$/i, "")),
+          nom_fichier: String(meta.nom_fichier),
+          template: String(meta.nom_fichier).replace(/\.pbo$/i, ""),
+          auteur: String(meta.auteur || ""),
+          depose_le: String(meta.depose_le || ""),
+          nb_addons: addons.length,
+          mods_requis: modsRequis,
+        },
+      }, 200);
     }
 
     // -------------------- MISSION MILSIM --------------------
@@ -755,11 +864,22 @@ export class StatutHub {
           );
         }
 
+        const addonsBrut = (request.headers.get("X-Mission-Addons") || "").slice(0, 4000);
+        const addonsListe = Array.from(
+          new Set(
+            addonsBrut
+              .split(",")
+              .map((a) => a.trim())
+              .filter((a) => a && /^[a-zA-Z0-9._-]+$/.test(a))
+          )
+        ).slice(0, 250);
+
         const meta = {
           nom_fichier: nomFichier,
           titre: decoderEnteteTexte(request.headers.get("X-Mission-Title") || "", 200),
           auteur: decoderEnteteTexte(request.headers.get("X-Mission-Author") || "", 120),
           briefing_id: decoderEnteteTexte(request.headers.get("X-Briefing-Id") || "", 64),
+          addons: addonsListe,
           sha256: shaCalcule,
           taille: buf.byteLength,
           nb_chunks: nbChunks,
@@ -829,6 +949,7 @@ export class StatutHub {
           "Content-Disposition": `attachment; filename="${meta.nom_fichier}"`,
           "X-Mission-Filename": meta.nom_fichier,
           "X-Mission-Sha256": meta.sha256,
+          "X-Mission-Addons": Array.isArray(meta.addons) ? meta.addons.join(",").slice(0, 4000) : "",
           "Cache-Control": "no-store",
           ...ENTETES_CORS,
         },
@@ -892,6 +1013,7 @@ export default {
       "/api/admin/notifier_maj",
       "/api/mission_milsim",
       "/api/mission_milsim/pbo",
+      "/api/mission_milsim/resume",
     ]);
 
     if (!routesHub.has(url.pathname)) {

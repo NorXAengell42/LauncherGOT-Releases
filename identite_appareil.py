@@ -195,12 +195,26 @@ def demander_activation(url_statut, profil_arma, version_launcher=""):
             "statut": etat["statut"],
             "request_id": etat["request_id"],
             "empreinte_courte": etat["empreinte_courte"],
+            "retry_after": int(data.get("retry_after") or 0),
             "message": data.get("message", "Demande envoyée. En attente de validation."),
+        }
+    if code == 403 and isinstance(data, dict) and data.get("statut") == "banni":
+        etat["statut"] = "banni"
+        etat["jeton_appareil"] = ""
+        etat["empreinte_courte"] = data.get("empreinte_courte", empreinte_courte)
+        sauvegarder_etat_appareil(etat)
+        return {
+            "ok": False,
+            "statut": "banni",
+            "empreinte_courte": etat["empreinte_courte"],
+            "retry_after": 0,
+            "erreur": data.get("erreur") or "Cet appareil a été banni par un administrateur.",
         }
     return {
         "ok": False,
-        "statut": etat.get("statut", "non_active"),
+        "statut": (data.get("statut") if isinstance(data, dict) else None) or etat.get("statut", "non_active"),
         "empreinte_courte": empreinte_courte,
+        "retry_after": int((data.get("retry_after") if isinstance(data, dict) else 0) or 0),
         "erreur": (data.get("erreur") if isinstance(data, dict) else "") or f"Erreur HTTP {code}",
     }
 
@@ -265,7 +279,7 @@ def verifier_statut_activation(url_statut):
         jeton_recu = str(data.get("jeton_appareil") or "").strip()
         if jeton_recu:
             etat["jeton_appareil"] = jeton_recu
-        elif statut in ("refuse", "revoque"):
+        elif statut in ("refuse", "revoque", "banni"):
             etat["jeton_appareil"] = ""
         sauvegarder_etat_appareil(etat)
         return {

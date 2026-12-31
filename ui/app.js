@@ -169,6 +169,31 @@ window.__got_on_activation = function (res) {
   majBoutonRejoindre();
 };
 
+let _activationCooldownFin = 0;
+let _activationCooldownTimer = null;
+
+function secondesCooldownActivation() {
+  const restant = Math.ceil((_activationCooldownFin - Date.now()) / 1000);
+  return restant > 0 ? restant : 0;
+}
+
+function demarrerCooldownActivation(secondes) {
+  const s = Math.max(0, Number(secondes) || 0);
+  if (s <= 0) return;
+  _activationCooldownFin = Math.max(_activationCooldownFin, Date.now() + s * 1000);
+  if (_activationCooldownTimer) {
+    clearInterval(_activationCooldownTimer);
+  }
+  _activationCooldownTimer = setInterval(() => {
+    rendreBanniereActivation();
+    if (secondesCooldownActivation() <= 0) {
+      clearInterval(_activationCooldownTimer);
+      _activationCooldownTimer = null;
+    }
+  }, 1000);
+  rendreBanniereActivation();
+}
+
 function rendreBanniereActivation() {
   const banner = document.getElementById("activation-banner");
   const title = document.getElementById("activation-title");
@@ -190,37 +215,51 @@ function rendreBanniereActivation() {
     return;
   }
 
+  const cd = secondesCooldownActivation();
   banner.style.display = "flex";
-  if (st === "en_attente") {
+  if (st === "banni") {
+    banner.className = "activation-banner banned";
+    title.textContent = "Appareil banni";
+    desc.textContent = "Cet appareil a été bloqué par un administrateur. Contacte le staff G.O.T si nécessaire.";
+    btn.textContent = "Banni";
+    btn.disabled = true;
+  } else if (st === "en_attente") {
     banner.className = "activation-banner pending";
     title.textContent = "Activation en attente de validation";
     desc.textContent = "Ta demande a été envoyée. Le launcher se débloquera automatiquement dès validation.";
-    btn.textContent = "Renvoyer";
-    btn.disabled = false;
+    btn.textContent = cd > 0 ? `Patienter (${cd} s)` : "Renvoyer";
+    btn.disabled = cd > 0;
   } else if (st === "revoque" || st === "refuse") {
     banner.className = "activation-banner denied";
     title.textContent = st === "revoque" ? "Accès révoqué" : "Demande refusée";
     desc.textContent = "Cet appareil n’est plus autorisé. Tu peux envoyer une nouvelle demande.";
-    btn.textContent = "Redemander l’activation";
-    btn.disabled = false;
+    btn.textContent = cd > 0 ? `Patienter (${cd} s)` : "Redemander l’activation";
+    btn.disabled = cd > 0;
   } else {
     banner.className = "activation-banner";
     title.textContent = "Appareil non activé";
     desc.textContent = "Cet ordinateur doit être validé par un administrateur avant de pouvoir rejoindre les serveurs G.O.T.";
-    btn.textContent = "Demander l’activation";
-    btn.disabled = false;
+    btn.textContent = cd > 0 ? `Patienter (${cd} s)` : "Demander l’activation";
+    btn.disabled = cd > 0;
   }
 }
 
 async function demanderActivation() {
   const a = api();
   if (!a || !a.demander_activation_appareil) return;
+  if (state.activation && state.activation.statut === "banni") return;
+  if (secondesCooldownActivation() > 0) return;
   const btn = document.getElementById("btn-demander-activation");
   if (btn) btn.disabled = true;
   try {
     const res = await a.demander_activation_appareil();
     if (res) {
       state.activation = res;
+      if (res.retry_after && res.retry_after > 0) {
+        demarrerCooldownActivation(res.retry_after);
+      } else if (res.ok && res.statut === "en_attente") {
+        demarrerCooldownActivation(60);
+      }
       rendreBanniereActivation();
       majBoutonRejoindre();
       showToast(res.message || "Demande d’activation envoyée.", res.ok ? "ok" : "err");
@@ -304,9 +343,57 @@ window.__got_on_serveur = function (payload) {
 
   rendreModsServeur();
   rendreJoueursServeur(st);
+  rendreBanniereMission(payload.prochaine_mission || null);
   majBoutonRejoindre();
   if (typeof payload.steam_ok === "boolean") majBadgeSteam(payload.steam_ok);
 };
+
+let _modsManquantsMission = [];
+
+function rendreBanniereMission(mission) {
+  const box = document.getElementById("mission-banner");
+  if (!box) return;
+  if (!mission || !mission.nom_fichier) {
+    box.style.display = "none";
+    _modsManquantsMission = [];
+    return;
+  }
+  const titre = document.getElementById("mission-banner-title");
+  const desc = document.getElementById("mission-banner-desc");
+  const badge = document.getElementById("mission-banner-badge");
+  const btn = document.getElementById("btn-installer-mission-mods");
+  const manquants = Array.isArray(mission.mods_manquants) ? mission.mods_manquants : [];
+  _modsManquantsMission = manquants;
+
+  titre.textContent = `Prochaine mission : ${mission.titre || mission.template || mission.nom_fichier}`;
+  const nbReq = Array.isArray(mission.mods_requis) ? mission.mods_requis.length : 0;
+  if (manquants.length > 0) {
+    desc.textContent = `${manquants.length} mod(s) manquant(s) sur votre PC pour cette mission.`;
+    badge.className = "badge badge-maj";
+    badge.textContent = `${manquants.length} manquant(s)`;
+    btn.style.display = "inline-flex";
+  } else if (nbReq > 0) {
+    desc.textContent = `Tous les mods requis (${nbReq}) sont installés sur votre PC.`;
+    badge.className = "badge badge-ok";
+    badge.textContent = "PRÊT";
+    btn.style.display = "none";
+  } else {
+    desc.textContent = `${mission.nb_addons || 0} addon(s) déclarés dans la mission.`;
+    badge.className = "badge badge-dim";
+    badge.textContent = "ANNONCÉE";
+    btn.style.display = "none";
+  }
+  box.style.display = "flex";
+}
+
+async function installerModsMission() {
+  const bridge = api();
+  if (!bridge || !_modsManquantsMission.length) return;
+  if (bridge.installer_mods_manquants_mission) {
+    await bridge.installer_mods_manquants_mission(_modsManquantsMission);
+    showToast(`Ouverture de ${_modsManquantsMission.length} fiche(s) Workshop…`, "ok");
+  }
+}
 
 function rendreSelecteurServeurs() {
   const barre = document.getElementById("srv-selector-bar");

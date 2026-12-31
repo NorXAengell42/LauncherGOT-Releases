@@ -1,29 +1,47 @@
 # -*- coding: utf-8 -*-
 """
-Synchronisation automatique des missions validées & annoncées vers le serveur MILSIM uniquement.
-Ne touche jamais aux profils 'dev' ni 'liberation'.
+Synchronisation automatique des missions validées & annoncées vers le serveur MILSIM en ligne (VPS Netcup).
+Ne touche jamais aux profils 'dev' ni 'liberation', et laisse '@xeno_passerelle' exclusivement en -serverMod=.
 """
 
+import argparse
 import hashlib
 import json
 import logging
 import os
 import re
+import shlex
 import shutil
+import subprocess
+import sys
 import tempfile
 import unicodedata
 import urllib.error
 import urllib.request
 from datetime import datetime
 
+DOSSIER_LAUNCHER = os.path.dirname(os.path.abspath(__file__))
+DOSSIER_OUTILS = os.path.dirname(DOSSIER_LAUNCHER)
+CHEMIN_ENV_LOCAL = os.path.join(DOSSIER_LAUNCHER, ".env.local")
+
+# Cible VPS Netcup (milsim uniquement)
+VPS_MPMISSIONS = "/home/arma3/arma3server/mpmissions"
+VPS_PROFIL_MILSIM = "/home/arma3/profils/milsim"
+VPS_BACKUP_DIR = "/home/arma3/backups_missions"
+VPS_SERVER_CFG = f"{VPS_PROFIL_MILSIM}/server.cfg"
+VPS_ETAT_MILSIM = f"{VPS_PROFIL_MILSIM}/mission_milsim_etat.json"
+VPS_ADDONS_REQUIS = f"{VPS_PROFIL_MILSIM}/mission_addons_requis.json"
+VPS_CATALOGUE_MODS = f"{VPS_PROFIL_MILSIM}/catalogue_addons_workshop.json"
+VPS_MODS_BASE = f"{VPS_PROFIL_MILSIM}/mods_base.txt"
+VPS_MODS_ACTIFS = f"{VPS_PROFIL_MILSIM}/mods_actifs.txt"
+VPS_START_SCRIPT = "/home/arma3/start_milsim.sh"
+
+# Cibles locales historiques (conservées pour rétrocompatibilité des imports)
 DOSSIER_MILSIM = r"F:\Jeux\Arma3_Serveur_Dedie\milsim"
 DOSSIER_MPMISSIONS = os.path.join(DOSSIER_MILSIM, "mpmissions")
 DOSSIER_SAUVEGARDES = os.path.join(DOSSIER_MPMISSIONS, "_sauvegardes")
 CHEMIN_CFG_MILSIM = os.path.join(DOSSIER_MILSIM, "server.cfg")
 CHEMIN_ETAT_MILSIM = os.path.join(DOSSIER_MILSIM, "mission_milsim_etat.json")
-
-DOSSIER_LAUNCHER = os.path.dirname(os.path.abspath(__file__))
-CHEMIN_ENV_LOCAL = os.path.join(DOSSIER_LAUNCHER, ".env.local")
 
 MOTIF_TEMPLATE_CFG = re.compile(
     r'^([ \t]*template\s*=\s*")([^"]*)("\s*;.*)$',
@@ -31,6 +49,14 @@ MOTIF_TEMPLATE_CFG = re.compile(
 )
 
 log = logging.getLogger("sync_mission_milsim")
+
+
+def _importer_controle_vps():
+    if DOSSIER_OUTILS not in sys.path:
+        sys.path.insert(0, DOSSIER_OUTILS)
+    import controle_vps  # type: ignore
+
+    return controle_vps
 
 
 def _charger_env_local(chemin=CHEMIN_ENV_LOCAL):
@@ -68,14 +94,15 @@ def _lire_config_api(chemin_env=CHEMIN_ENV_LOCAL):
     return url_base, token
 
 
-def _verifier_verrou_milsim():
-    """Garantit que les chemins cibles restent strictement verrouillés sur milsim."""
-    dossier_norm = os.path.normpath(DOSSIER_MILSIM).lower()
-    if os.path.basename(dossier_norm) != "milsim":
-        raise RuntimeError(f"Chemin cible refusé (doit cibler milsim) : {DOSSIER_MILSIM}")
+def _verifier_verrou_milsim(chemin=DOSSIER_MILSIM):
+    """Garantit que le chemin cible reste strictement verrouillé sur milsim."""
+    norm = chemin.replace("\\", "/").rstrip("/").lower()
+    segments = [s for s in norm.split("/") if s]
+    if "milsim" not in segments:
+        raise RuntimeError(f"Chemin cible refusé (doit cibler milsim) : {chemin}")
     for nom_interdit in ("dev", "liberation"):
-        if nom_interdit in dossier_norm.split(os.sep):
-            raise RuntimeError(f"Chemin cible interdit ({nom_interdit}) : {DOSSIER_MILSIM}")
+        if nom_interdit in segments:
+            raise RuntimeError(f"Chemin cible interdit ({nom_interdit}) : {chemin}")
 
 
 def assainir_nom_pbo(nom):
@@ -106,7 +133,7 @@ def _requete_worker(url, token, timeout=15.0):
         method="GET",
         headers={
             "Authorization": f"Bearer {token}",
-            "User-Agent": "GOT-SyncMilsim/1.0",
+            "User-Agent": "GOT-SyncMilsim/2.0",
         },
     )
     with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -156,22 +183,13 @@ def _sauvegarder_etat(etat, chemin_etat=CHEMIN_ETAT_MILSIM):
         raise
 
 
-def mettre_a_jour_template_cfg(chemin_cfg, template_nom, dossier_sauvegardes=DOSSIER_SAUVEGARDES):
-    """
-    Sauvegarde server.cfg dans _sauvegardes/ avant modification et remplace uniquement
-    la ligne `template = "...";`, en préservant les mots de passe et le reste intact.
-    """
-    if not chemin_cfg or not os.path.isfile(chemin_cfg):
-        raise FileNotFoundError(f"Fichier server.cfg introuvable : {chemin_cfg}")
-
+def remplacer_template_texte(contenu, template_nom):
+    """Remplace uniquement la ligne `template = "...";` dans un contenu server.cfg."""
     nom = str(template_nom or "").strip()
     if nom.lower().endswith(".pbo"):
         nom = nom[:-4]
     if not nom or ".." in nom or not re.fullmatch(r"[a-zA-Z0-9._-]+", nom):
         raise ValueError(f"Nom de template invalide : {template_nom!r}")
-
-    with open(chemin_cfg, "r", encoding="utf-8", newline="") as f:
-        contenu = f.read()
 
     nouveau_contenu, nb_remplacements = MOTIF_TEMPLATE_CFG.subn(
         lambda m: f"{m.group(1)}{nom}{m.group(3)}",
@@ -179,7 +197,19 @@ def mettre_a_jour_template_cfg(chemin_cfg, template_nom, dossier_sauvegardes=DOS
         count=1,
     )
     if nb_remplacements != 1:
-        raise ValueError(f"Ligne `template = \"...\";` introuvable dans {chemin_cfg}")
+        raise ValueError("Ligne `template = \"...\";` introuvable dans server.cfg")
+    return nouveau_contenu
+
+
+def mettre_a_jour_template_cfg(chemin_cfg, template_nom, dossier_sauvegardes=DOSSIER_SAUVEGARDES):
+    """Sauvegarde server.cfg puis remplace uniquement `template = "...";`."""
+    if not chemin_cfg or not os.path.isfile(chemin_cfg):
+        raise FileNotFoundError(f"Fichier server.cfg introuvable : {chemin_cfg}")
+
+    with open(chemin_cfg, "r", encoding="utf-8", newline="") as f:
+        contenu = f.read()
+
+    nouveau_contenu = remplacer_template_texte(contenu, template_nom)
 
     os.makedirs(dossier_sauvegardes, exist_ok=True)
     horodatage = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
@@ -211,68 +241,139 @@ def _sha256_fichier(chemin):
     return h.hexdigest().lower()
 
 
-def synchroniser_mission_milsim(serveur_milsim_actif=False, chemin_env=CHEMIN_ENV_LOCAL):
+def _executer_scp_vers_vps(chemin_local, chemin_tmp_distant, timeout=90):
+    cvps = _importer_controle_vps()
+    cmd = ["scp", "-q", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new"]
+    if os.path.exists(cvps.CHEMIN_CLE_SSH_VPS):
+        cmd.extend(["-i", cvps.CHEMIN_CLE_SSH_VPS])
+    if getattr(cvps, "PORT_SSH_VPS", 22) != 22:
+        cmd.extend(["-P", str(cvps.PORT_SSH_VPS)])
+    cmd.extend([chemin_local, f"{cvps.UTILISATEUR_SSH_VPS}@{cvps.HOTE_VPS}:{chemin_tmp_distant}"])
+    drapeaux = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    res = subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        creationflags=drapeaux,
+        encoding="utf-8",
+        errors="replace",
+    )
+    if res.returncode != 0:
+        raise RuntimeError(f"Échec SCP vers VPS : {res.stderr.strip() or res.stdout.strip()}")
+
+
+def _installer_fichier_vps(donnees, chemin_distant, mode="0644"):
+    """Transfère des octets vers le VPS via /tmp puis déplacement atomique avec chown arma3:arma3."""
+    cvps = _importer_controle_vps()
+    if isinstance(donnees, str):
+        donnees = donnees.encode("utf-8")
+
+    with tempfile.NamedTemporaryFile(delete=False) as tmp:
+        tmp.write(donnees)
+        chemin_local = tmp.name
+
+    nom_tmp = f"/tmp/got_milsim_{os.path.basename(chemin_local)}"
+    try:
+        _executer_scp_vers_vps(chemin_local, nom_tmp)
+        cmd = (
+            f"sudo -n install -o arma3 -g arma3 -m {shlex.quote(mode)} "
+            f"{shlex.quote(nom_tmp)} {shlex.quote(chemin_distant)} && rm -f {shlex.quote(nom_tmp)}"
+        )
+        code, _, err = cvps._executer_ssh(cmd, timeout=20)
+        if code != 0:
+            raise RuntimeError(f"Échec installation distante {chemin_distant} : {err}")
+    finally:
+        if os.path.exists(chemin_local):
+            os.remove(chemin_local)
+
+
+def _lire_texte_vps(chemin_distant):
+    cvps = _importer_controle_vps()
+    code, out, _ = cvps._executer_ssh(f"sudo -n cat {shlex.quote(chemin_distant)} 2>/dev/null || true", timeout=15)
+    return out if code == 0 else ""
+
+
+def resoudre_mods_depuis_addons(addons, catalogue, mods_base):
     """
-    Synchronise la dernière mission validée & annoncée sur le serveur milsim uniquement.
-    - Si serveur_milsim_actif=True : télécharge le .pbo et marque en_attente_redemarrage=True
-      sans toucher à server.cfg ni redémarrer le serveur.
-    - Si serveur_milsim_actif=False : télécharge le .pbo (si nécessaire) et met à jour server.cfg.
+    Calcule la liste ordonnée d'IDs Workshop (@<id> excluant @xeno_passerelle) :
+    - Base MilSim (mods_base)
+    - Plus tout mod Workshop résolu depuis les addons[] de la mission via catalogue
+    Retourne (ids_finaux, ids_ajoutes_mission, addons_non_resolus).
     """
-    _verifier_verrou_milsim()
-    etat = _charger_etat(CHEMIN_ETAT_MILSIM)
+    ids_finaux = []
+    vus = set()
+    for mid in mods_base:
+        propre = str(mid).strip().lstrip("@")
+        if re.fullmatch(r"\d+", propre) and propre not in vus:
+            ids_finaux.append(propre)
+            vus.add(propre)
+
+    catalogue_lower = {
+        str(k).strip().lower(): str(v).strip().lstrip("@")
+        for k, v in (catalogue or {}).items()
+    }
+    ids_ajoutes_mission = []
+    addons_non_resolus = []
+    for addon in addons or []:
+        nom = str(addon).strip()
+        if not nom or nom.lower().startswith("a3_"):
+            continue
+        mid = catalogue_lower.get(nom.lower(), "")
+        if re.fullmatch(r"\d+", mid):
+            if mid not in vus:
+                ids_finaux.append(mid)
+                vus.add(mid)
+                ids_ajoutes_mission.append(mid)
+        else:
+            addons_non_resolus.append(nom)
+
+    return ids_finaux, ids_ajoutes_mission, addons_non_resolus
+
+
+def synchroniser_mission_milsim_vps(serveur_milsim_actif=None, chemin_env=CHEMIN_ENV_LOCAL):
+    """
+    Synchronise la dernière mission validée & annoncée vers le VPS Netcup (milsim uniquement) :
+    - Télécharge le .pbo depuis le Worker et vérifie son SHA-256.
+    - Dépose le .pbo dans /home/arma3/arma3server/mpmissions/.
+    - Enregistre les addons[] de la mission dans mission_addons_requis.json et met à jour mods_actifs.txt.
+    - Si le service arma3-milsim est arrêté : met à jour template = dans server.cfg.
+    - Si le service est actif : laisse en_attente_redemarrage=True sans couper le serveur.
+    """
+    _verifier_verrou_milsim(VPS_PROFIL_MILSIM)
+    cvps = _importer_controle_vps()
+
+    if serveur_milsim_actif is None:
+        code, etat_svc, _ = cvps._executer_ssh("systemctl is-active arma3-milsim.service || true", timeout=10)
+        serveur_milsim_actif = code == 0 and etat_svc.strip() == "active"
 
     meta = recuperer_meta_mission_milsim(chemin_env=chemin_env)
     if not meta:
-        return {
-            "ok": True,
-            "statut": "aucune_mission",
-            "telecharge": False,
-            "cfg_maj": False,
-            "en_attente_redemarrage": bool(etat.get("en_attente_redemarrage", False)),
-        }
+        return {"ok": True, "statut": "aucune_mission", "telecharge": False, "cfg_maj": False}
 
     nom_fichier = assainir_nom_pbo(meta.get("nom_fichier", ""))
     sha_attendu = str(meta.get("sha256", "")).strip().lower()
     if not nom_fichier or not re.fullmatch(r"[a-f0-9]{64}", sha_attendu):
-        return {
-            "ok": False,
-            "statut": "meta_invalide",
-            "erreur": "Métadonnées de mission invalides",
-        }
+        return {"ok": False, "statut": "meta_invalide", "erreur": "Métadonnées de mission invalides"}
 
     template_nom = nom_fichier[:-4]
-    chemin_pbo = os.path.join(DOSSIER_MPMISSIONS, nom_fichier)
-    fichier_present_valide = (
-        os.path.isfile(chemin_pbo) and _sha256_fichier(chemin_pbo) == sha_attendu
-    )
+    addons_mission = [a for a in (meta.get("addons") or []) if isinstance(a, str) and a.strip()]
 
-    deja_meme_mission = (
-        etat.get("sha256") == sha_attendu
-        and etat.get("nom_fichier") == nom_fichier
-        and fichier_present_valide
+    # Vérifier SHA-256 distant si déjà présent
+    chemin_pbo_vps = f"{VPS_MPMISSIONS}/{nom_fichier}"
+    _, sha_out, _ = cvps._executer_ssh(
+        f"sudo -n sha256sum {shlex.quote(chemin_pbo_vps)} 2>/dev/null | awk '{{print $1}}' || true",
+        timeout=10,
     )
-    if deja_meme_mission and etat.get("cfg_appliquee") is True:
-        return {
-            "ok": True,
-            "statut": "deja_appliquee",
-            "nom_fichier": nom_fichier,
-            "template": template_nom,
-            "telecharge": False,
-            "cfg_maj": False,
-            "en_attente_redemarrage": False,
-        }
-
     telecharge = False
-    if not fichier_present_valide:
+    if sha_out.strip().lower() != sha_attendu:
         url_base, token = _lire_config_api(chemin_env)
         if not url_base or not token:
             return {"ok": False, "statut": "config_manquante", "erreur": "GOT_STATUT_URL/GOT_PUSH_TOKEN manquant"}
-        url_pbo = f"{url_base}/api/mission_milsim/pbo"
         try:
-            donnees_pbo, _ = _requete_worker(url_pbo, token, timeout=60.0)
+            donnees_pbo, _ = _requete_worker(f"{url_base}/api/mission_milsim/pbo", token, timeout=60.0)
         except (urllib.error.URLError, TimeoutError, OSError) as err:
             return {"ok": False, "statut": "erreur_telechargement", "erreur": str(err)}
-
         sha_recu = hashlib.sha256(donnees_pbo).hexdigest().lower()
         if sha_recu != sha_attendu:
             return {
@@ -280,26 +381,75 @@ def synchroniser_mission_milsim(serveur_milsim_actif=False, chemin_env=CHEMIN_EN
                 "statut": "sha256_invalide",
                 "erreur": f"SHA-256 discordant ({sha_recu} != {sha_attendu})",
             }
-
-        os.makedirs(DOSSIER_MPMISSIONS, exist_ok=True)
-        fd, tmp_pbo = tempfile.mkstemp(prefix=".mission_", suffix=".tmp", dir=DOSSIER_MPMISSIONS)
-        try:
-            with os.fdopen(fd, "wb") as f:
-                f.write(donnees_pbo)
-            os.replace(tmp_pbo, chemin_pbo)
-        except Exception:
-            if os.path.exists(tmp_pbo):
-                os.remove(tmp_pbo)
-            raise
+        _installer_fichier_vps(donnees_pbo, chemin_pbo_vps, mode="0644")
         telecharge = True
 
+    # Résoudre la liste de mods à partir de la base + des addons[] envoyés par la mission
+    mods_base_txt = _lire_texte_vps(VPS_MODS_BASE)
+    mods_base = [
+        l.strip().lstrip("@")
+        for l in mods_base_txt.splitlines()
+        if l.strip() and not l.strip().startswith("#")
+    ]
+    catalogue_txt = _lire_texte_vps(VPS_CATALOGUE_MODS)
+    try:
+        catalogue = json.loads(catalogue_txt) if catalogue_txt.strip() else {}
+    except json.JSONDecodeError:
+        catalogue = {}
+
+    ids_finaux, ids_ajoutes_mission, addons_non_resolus = resoudre_mods_depuis_addons(
+        addons_mission, catalogue, mods_base
+    )
+    # Ajouter aussi le mod de la carte (extrait du suffixe de nom de mission, ex. .chernarus_summer.pbo)
+    if "." in template_nom:
+        carte_nom = template_nom.rsplit(".", 1)[-1].strip()
+        if carte_nom:
+            ids_finaux, ajouts_carte, _ = resoudre_mods_depuis_addons([carte_nom], catalogue, ids_finaux)
+            ids_ajoutes_mission.extend(ajouts_carte)
+
+    rapport_addons = {
+        "nom_fichier": nom_fichier,
+        "template": template_nom,
+        "addons_mission": addons_mission,
+        "mods_base": mods_base,
+        "mods_ajoutes_mission": ids_ajoutes_mission,
+        "mods_actifs": ids_finaux,
+        "addons_non_resolus": addons_non_resolus,
+        "mis_a_jour_le": datetime.now().isoformat(timespec="seconds"),
+    }
+    _installer_fichier_vps(
+        json.dumps(rapport_addons, ensure_ascii=False, indent=2) + "\n",
+        VPS_ADDONS_REQUIS,
+        mode="0644",
+    )
+
+    if ids_finaux:
+        contenu_mods = "\n".join(f"@{mid}" for mid in ids_finaux) + "\n"
+        _installer_fichier_vps(contenu_mods, VPS_MODS_ACTIFS, mode="0644")
+
+    # Vérifier si des mods demandés manquent sur le VPS (présence du lien symbolique @<id>)
+    _, out_installes, _ = cvps._executer_ssh(
+        "sudo -n ls -1 /home/arma3/arma3server/ 2>/dev/null | grep '^@' || true",
+        timeout=10,
+    )
+    installes = {l.strip().lstrip("@") for l in out_installes.splitlines() if l.strip()}
+    mods_manquants_vps = [mid for mid in ids_finaux if mid not in installes]
+
+    telechargement_lance = False
+    if mods_manquants_vps:
+        telechargement_lance = lancer_telechargement_mods_vps(mods_manquants_vps)
+
     nouvel_etat = {
+        "cible": "vps_milsim",
         "nom_fichier": nom_fichier,
         "template": template_nom,
         "sha256": sha_attendu,
         "titre": str(meta.get("titre", "")),
         "auteur": str(meta.get("auteur", "")),
         "briefing_id": str(meta.get("briefing_id", "")),
+        "nb_addons": len(addons_mission),
+        "mods_manquants_vps": mods_manquants_vps,
+        "telechargement_lance": telechargement_lance,
         "depose_le": str(meta.get("depose_le", "")),
         "synchronise_le": datetime.now().isoformat(timespec="seconds"),
     }
@@ -307,7 +457,7 @@ def synchroniser_mission_milsim(serveur_milsim_actif=False, chemin_env=CHEMIN_EN
     if serveur_milsim_actif:
         nouvel_etat["cfg_appliquee"] = False
         nouvel_etat["en_attente_redemarrage"] = True
-        _sauvegarder_etat(nouvel_etat, CHEMIN_ETAT_MILSIM)
+        _installer_fichier_vps(json.dumps(nouvel_etat, ensure_ascii=False, indent=2) + "\n", VPS_ETAT_MILSIM)
         return {
             "ok": True,
             "statut": "en_attente_redemarrage",
@@ -316,12 +466,26 @@ def synchroniser_mission_milsim(serveur_milsim_actif=False, chemin_env=CHEMIN_EN
             "telecharge": telecharge,
             "cfg_maj": False,
             "en_attente_redemarrage": True,
+            "mods_actifs_count": len(ids_finaux),
+            "mods_ajoutes_mission": ids_ajoutes_mission,
+            "mods_manquants_vps": mods_manquants_vps,
+            "addons_non_resolus": addons_non_resolus,
         }
 
-    mettre_a_jour_template_cfg(CHEMIN_CFG_MILSIM, template_nom, DOSSIER_SAUVEGARDES)
+    # Sauvegarde server.cfg distant + mise à jour template =
+    cfg_actuel = _lire_texte_vps(VPS_SERVER_CFG)
+    nouveau_cfg = remplacer_template_texte(cfg_actuel, template_nom)
+    horodatage = datetime.now().strftime("%Y%m%d_%H%M%S")
+    cvps._executer_ssh(
+        f"sudo -n mkdir -p {shlex.quote(VPS_BACKUP_DIR)} && "
+        f"sudo -n cp -a {shlex.quote(VPS_SERVER_CFG)} {shlex.quote(f'{VPS_BACKUP_DIR}/server.cfg.{horodatage}.bak')}",
+        timeout=15,
+    )
+    _installer_fichier_vps(nouveau_cfg, VPS_SERVER_CFG, mode="0644")
+
     nouvel_etat["cfg_appliquee"] = True
     nouvel_etat["en_attente_redemarrage"] = False
-    _sauvegarder_etat(nouvel_etat, CHEMIN_ETAT_MILSIM)
+    _installer_fichier_vps(json.dumps(nouvel_etat, ensure_ascii=False, indent=2) + "\n", VPS_ETAT_MILSIM)
     return {
         "ok": True,
         "statut": "appliquee",
@@ -330,8 +494,71 @@ def synchroniser_mission_milsim(serveur_milsim_actif=False, chemin_env=CHEMIN_EN
         "telecharge": telecharge,
         "cfg_maj": True,
         "en_attente_redemarrage": False,
+        "mods_actifs_count": len(ids_finaux),
+        "mods_ajoutes_mission": ids_ajoutes_mission,
+        "mods_manquants_vps": mods_manquants_vps,
+        "addons_non_resolus": addons_non_resolus,
     }
 
 
+def lancer_telechargement_mods_vps(ids_manquants):
+    """Lance en arrière-plan sur le VPS le téléchargement SteamCMD des mods Workshop manquants."""
+    ids_propres = [str(m).strip().lstrip("@") for m in ids_manquants if re.fullmatch(r"\d+", str(m).strip().lstrip("@"))]
+    if not ids_propres:
+        return False
+    cvps = _importer_controle_vps()
+    script_distant = "/home/arma3/installer_mods_milsim.sh"
+    contenu_script = (
+        "#!/usr/bin/env bash\n"
+        "set -uo pipefail\n"
+        "LOCK='/tmp/arma3_mods_download.lock'\n"
+        "exec 9>\"$LOCK\"\n"
+        "if ! flock -n 9; then\n"
+        "  echo 'Téléchargement déjà en cours.'\n"
+        "  exit 0\n"
+        "fi\n"
+        "trap 'rm -f \"$LOCK\"' EXIT\n"
+        "WORK='/home/arma3/workshop'\n"
+        "SRV='/home/arma3/arma3server'\n"
+        "STEAMCMD='/home/arma3/steamcmd/steamcmd.sh'\n"
+        "for ID in \"$@\"; do\n"
+        "  [[ \"$ID\" =~ ^[0-9]+$ ]] || continue\n"
+        "  if [[ -e \"$SRV/@$ID\" ]]; then continue; fi\n"
+        "  for ESSAI in 1 2 3; do\n"
+        "    echo \"--- $ID essai $ESSAI/3 $(date -Iseconds) ---\"\n"
+        "    if \"$STEAMCMD\" +force_install_dir \"$WORK\" +login groupeoperationterrestre +workshop_download_item 107410 \"$ID\" validate +quit; then\n"
+        "      if [[ -d \"$WORK/steamapps/workshop/content/107410/$ID\" ]]; then\n"
+        "        ln -sfn \"$WORK/steamapps/workshop/content/107410/$ID\" \"$SRV/@$ID\"\n"
+        "        echo \"[LINK] @$ID créé\"\n"
+        "        break\n"
+        "      fi\n"
+        "    fi\n"
+        "    sleep 5\n"
+        "  done\n"
+        "done\n"
+        "echo \"=== FIN TELECHARGEMENT MODS $(date -Iseconds) ===\"\n"
+    )
+    _installer_fichier_vps(contenu_script, script_distant, mode="0755")
+    args_str = " ".join(shlex.quote(i) for i in ids_propres)
+    cmd = (
+        f"nohup sudo -n -u arma3 {shlex.quote(script_distant)} {args_str} "
+        f">> /home/arma3/install_mods_milsim.log 2>&1 < /dev/null &"
+    )
+    code, _, _ = cvps._executer_ssh(cmd, timeout=15)
+    return code == 0
+
+
+def synchroniser_mission_milsim(serveur_milsim_actif=False, chemin_env=CHEMIN_ENV_LOCAL):
+    """Point d'entrée historique (redirige désormais vers le VPS Netcup milsim)."""
+    return synchroniser_mission_milsim_vps(
+        serveur_milsim_actif=serveur_milsim_actif,
+        chemin_env=chemin_env,
+    )
+
+
 if __name__ == "__main__":
-    print(json.dumps(synchroniser_mission_milsim(serveur_milsim_actif=True), ensure_ascii=False, indent=2))
+    parser = argparse.ArgumentParser(description="Synchronise la mission MilSim vers le VPS Netcup.")
+    parser.add_argument("--forcer-cfg", action="store_true", help="Met à jour server.cfg même sans re-tester l'état.")
+    args = parser.parse_args()
+    etat_actif = False if args.forcer_cfg else None
+    print(json.dumps(synchroniser_mission_milsim_vps(serveur_milsim_actif=etat_actif), ensure_ascii=False, indent=2))

@@ -1,60 +1,63 @@
 # Launcher G.O.T — Arma 3
 
-Launcher Windows moderne (WebView2) conçu pour rejoindre facilement les serveurs **G.O.T** (**DEV**, **MilSim**, **Libération**), gérer ses mods Steam Workshop et lancer Arma 3 en direct.
+Launcher Windows simple et moderne pour rejoindre les serveurs **G.O.T** (**MilSim**, **Libération**, **DEV**), gérer ses mods Steam Workshop et lancer Arma 3 en un clic.
 
-Le code source est intégralement public et lisible : vous pouvez l'inspecter, le faire auditer (humain ou IA) et **compiler vous-même l'exécutable** en quelques clics.
-
----
-
-## Option 1 — Télécharger le launcher prêt à l'emploi
-1. Ouvrez la page **[Releases](https://github.com/NorXAengell42/LauncherGOT-Releases/releases/latest)**.
-2. Téléchargez **`LauncherGOT.exe`** (et éventuellement `LauncherGOT.exe.sha256` pour vérifier son intégrité).
-3. Lancez **`LauncherGOT.exe`** :
-   - Au premier lancement, cliquez sur **« Demander l’activation »** pour que votre appareil soit validé par l’administrateur.
-   - Aucune installation de Python n’est nécessaire (WebView2 est intégré à Windows 10/11).
+Le code source est entièrement public : chacun peut le lire, le vérifier ou **compiler son propre `LauncherGOT.exe`**.
 
 ---
 
-## Option 2 — Compiler votre propre `LauncherGOT.exe` (3 clics)
-Si vous préférez ne pas lancer un exécutable précompilé, vous pouvez générer exactement le même **`LauncherGOT.exe`** depuis le code source :
+## Option 1 — Télécharger le launcher prêt à l'emploi *(recommandé)*
 
-1. En haut de cette page GitHub, cliquez sur le bouton vert **`<> Code`**, puis **`Download ZIP`**.
-2. Extrayez (dézippez) l’archive dans un dossier de votre choix.
-3. Double-cliquez sur **`COMPILER_EXE.bat`**.
+1. **[Télécharger `LauncherGOT.exe` (dernière version)](https://github.com/NorXAengell42/LauncherGOT-Releases/releases/latest)**
+2. Lancez **`LauncherGOT.exe`**.
+3. Au premier lancement, cliquez sur **« Demander l’activation »** puis attendez la validation par l’administrateur.
 
-Le script s’occupe automatiquement de tout :
-- vérifie la présence de **Python 3** (et propose de l’installer via `winget` s’il est absent),
-- crée un environnement isolé **`.venv_build`** (ne modifie pas votre système),
-- installe les dépendances listées dans [`requirements.txt`](requirements.txt) (`pywebview`, `websockets`, `pyinstaller`),
-- compile **`dist\LauncherGOT.exe`** + son fichier de contrôle **`dist\LauncherGOT.exe.sha256`**,
-- ouvre automatiquement le dossier **`dist\`** à la fin.
-
-> [!NOTE]
-> Vérification manuelle du SHA-256 sous PowerShell :
-> ```powershell
-> Get-FileHash .\dist\LauncherGOT.exe -Algorithm SHA256
-> ```
+*Aucune installation de Python n'est nécessaire (Windows 10/11 dispose déjà de WebView2).*
 
 ---
 
-## Transparence, sécurité & vie privée
-1. **Zéro secret embarqué** : aucune clé privée, aucun mot de passe serveur et aucun jeton d’administration ne figure dans ce dépôt ni dans l’exécutable.
-2. **Activation par appareil** : l’accès à l’adresse IP, au port et au mot de passe du serveur Arma 3 n’est délivré côté serveur qu’après validation explicite de l’appareil.
-3. **Empreinte hachée localement** : seuls des identifiants Windows standards (`MachineGuid` + UUID système) **hachés en SHA-256** quittent le PC — jamais vos numéros de série en clair.
-4. **Journal des modifications** : consultable directement dans le launcher (**Changelog** en bas à droite ou dans **Paramètres**) ainsi que dans [`CHANGELOG.md`](CHANGELOG.md).
+## Option 2 — Compiler vous-même `LauncherGOT.exe` *(2 étapes)*
+
+Si vous préférez générer votre propre exécutable depuis le code source :
+
+1. **[Télécharger le code source (ZIP direct)](https://github.com/NorXAengell42/LauncherGOT-Releases/archive/refs/heads/main.zip)** puis extrayez-le.
+2. Double-cliquez sur **`COMPILER_EXE.bat`**.
+
+Le script s'occupe de tout automatiquement :
+- détecte **Python 3** (et propose de l'installer via Windows s'il manque),
+- installe les dépendances dans un dossier temporaire isolé (sans modifier votre système),
+- génère **`dist\LauncherGOT.exe`** + son empreinte **`dist\LauncherGOT.exe.sha256`**,
+- **nettoie automatiquement** tous les fichiers temporaires de compilation (`build\`, `.venv_build\`, caches) à la fin pour laisser un dossier propre,
+- ouvre le dossier **`dist\`**.
 
 ---
 
-## Fichiers principaux
-- `main.py` : point d’entrée (`pywebview` / WebView2, fenêtre sans bordure)
-- `pont_ui.py` : passerelle Python ↔ interface web (`ui/`)
-- `ui/` : interface HTML / CSS / JavaScript et textures
-- `identite_appareil.py` : génération locale de l’empreinte SHA-256 et flux d’activation
-- `client_ws.py` : client WebSocket (statut serveur, activation et alertes de mise à jour en direct)
-- `detection_steam.py` : détection Steam, Arma 3, bibliothèques et fichiers ACF/VDF
-- `manifeste.py` / `requete_a2s.py` : profils serveur et requêtes Steam A2S
-- `lanceur_arma.py` : lancement direct d’`arma3_x64.exe`
-- `presets_mods.py` / `dependances_steam.py` / `verification_maj.py` / `jonctions_workshop.py` : gestion complète des mods Workshop
+## Sécurité & vie privée (en toute transparence)
+
+1. **Zéro mot de passe ou clé secrète dans le code** : ni le dépôt GitHub ni `LauncherGOT.exe` ne contiennent d'IP secrète, de mot de passe serveur ou de jeton d'administration.
+2. **Toutes les communications sont chiffrées en HTTPS / WSS** : rien ne circule en clair sur le réseau.
+3. **Ce qui est envoyé lors d'une demande d'activation** :
+   - **En clair (dans le tunnel HTTPS)** : le nom de votre **profil Arma 3** (pour vous reconnaître) et la **version du launcher**, plus un identifiant aléatoire généré localement pour suivre votre demande.
+   - **Haché en SHA-256 (irréversible)** : une empreinte calculée localement à partir du `MachineGuid` Windows et de l'UUID carte mère — **jamais vos numéros de série bruts**.
+4. **Ce qui n'est jamais collecté ni envoyé** : aucun mot de passe Steam, aucun fichier personnel, aucun historique de navigation, aucune télémétrie ni publicité.
+5. **Contrôle d'intégrité optionnel** (PowerShell) :
+   ```powershell
+   Get-FileHash .\dist\LauncherGOT.exe -Algorithm SHA256
+   ```
+
+---
+
+## Journal des modifications
+Consultable directement dans le launcher (**Paramètres → Journal des modifications**) ou dans [`CHANGELOG.md`](CHANGELOG.md).
+
+---
+
+## Organisation du projet
+- `main.py` : point d'entrée de la fenêtre WebView2
+- `pont_ui.py` : lien entre Python et l'interface web (`ui/`)
+- `identite_appareil.py` : empreinte SHA-256 locale et demande d'activation
+- `client_ws.py` : notifications et statut serveur en direct
+- `detection_steam.py` / `presets_mods.py` / `dependances_steam.py` / `verification_maj.py` : gestion Steam et mods Workshop
+- `lanceur_arma.py` : lancement d'Arma 3
 - `auto_update.py` : mise à jour automatique via GitHub Releases
-- `gestion_mimalloc.py` : gestion optionnelle de `mimalloc` dans `Arma 3\Dll\`
-- `build_exe.py` / `COMPILER_EXE.bat` / `requirements.txt` : compilation locale de `LauncherGOT.exe`
+- `build_exe.py` / `COMPILER_EXE.bat` : compilation et nettoyage automatiques
