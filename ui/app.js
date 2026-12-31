@@ -27,6 +27,7 @@ const state = {
   modeExe: false,
   majDispo: null,
   activation: { statut: "en_verification", empreinte_courte: "", a_jeton: false },
+  guideMods: { items: [], index: 0, ouvert: false },
 };
 
 let toastTimer = null;
@@ -311,6 +312,7 @@ window.__got_on_serveur = function (payload) {
   state.joueursServeur = payload.joueurs || [];
   state.pingMs = typeof payload.ping_ms === "number" ? payload.ping_ms : null;
   state.serveurPret = Boolean(payload.pret);
+  synchroniserGuideModsManquants();
 
   rendreSelecteurServeurs();
 
@@ -431,6 +433,24 @@ function selectionnerServeur(serveurId) {
 
 window.__got_on_jonctions = function () {
   // Synchronisation silencieuse côté joueur (pas d'affichage technique inutile)
+};
+
+window.__got_on_mods_local_updated = function (mods, nouveauxNoms) {
+  if (Array.isArray(mods)) {
+    state.mods = mods;
+    state.modsById = {};
+    for (const m of mods) {
+      if (m && m.id) state.modsById[m.id] = m;
+    }
+    rendreListeMods();
+    majResumeMods();
+  }
+  if (Array.isArray(nouveauxNoms) && nouveauxNoms.length > 0) {
+    const resume = nouveauxNoms.slice(0, 3).join(", ") + (nouveauxNoms.length > 3 ? ` (+${nouveauxNoms.length - 3})` : "");
+    showToast(`Mod(s) prêt(s) et ajouté(s) : ${resume}`, "ok");
+    setStatus(`Mod(s) téléchargé(s) détecté(s) : ${resume}`);
+  }
+  synchroniserGuideModsManquants();
 };
 
 window.__got_on_maj_batch = function (resultats) {
@@ -610,15 +630,164 @@ async function actionPrincipale() {
   const bridge = api();
   if (!bridge || state.busyLaunch) return;
   if (state.nbManquants > 0 || state.nbMajServeur > 0) {
-    setStatus("Ouverture de Steam Workshop pour mettre à jour les mods…", "warn");
+    setStatus("Vérification des mods locaux…", "warn");
     const res = await bridge.forcer_maj_mods_manquants();
-    if (res && res.message) showToast(res.message, "ok");
+    if (res && res.deja_prets) {
+      fermerModalModsManquants();
+      showToast(res.message || "Tous les mods sont prêts.", "ok");
+      setStatus(res.message || "Tous les mods sont prêts.");
+    } else if (res && Array.isArray(res.items) && res.items.length > 0) {
+      ouvrirModalModsManquants(res.items);
+      setStatus(res.message || `${res.items.length} mod(s) à récupérer.`, "warn");
+    } else if (res && res.message) {
+      showToast(res.message, "ok");
+      setStatus(res.message, "warn");
+    }
     return;
   }
   state.busyLaunch = true;
   majBoutonRejoindre();
   document.getElementById("btn-solo").disabled = true;
   await bridge.rejoindre_serveur("");
+}
+
+function ouvrirModalModsManquants(items) {
+  state.guideMods = {
+    items: items.map((it) => ({
+      id: String(it.id || ""),
+      nom: String(it.nom || `Mod ${it.id || ""}`),
+      statut: String(it.statut || "MANQUANT"),
+      pret: Boolean(state.modsById[String(it.id || "")]),
+    })),
+    index: 0,
+    ouvert: true,
+  };
+  const premierManquant = state.guideMods.items.findIndex((it) => !it.pret);
+  if (premierManquant >= 0) state.guideMods.index = premierManquant;
+  rendreModalModsManquants();
+  const modal = document.getElementById("modal-mods-manquants");
+  if (modal) modal.classList.add("show");
+}
+
+function fermerModalModsManquants() {
+  state.guideMods.ouvert = false;
+  const modal = document.getElementById("modal-mods-manquants");
+  if (modal) modal.classList.remove("show");
+}
+
+function synchroniserGuideModsManquants() {
+  if (!state.guideMods || !state.guideMods.ouvert || !state.guideMods.items.length) return;
+  let nbPrets = 0;
+  for (const it of state.guideMods.items) {
+    const modSrv = (state.modsServeur || []).find((m) => String(m.id || "") === it.id);
+    if (modSrv) {
+      it.pret = modSrv.statut === "OK";
+      if (!it.pret) it.statut = modSrv.statut;
+    } else if (state.modsById[it.id] && it.statut === "MANQUANT") {
+      it.pret = true;
+    }
+    if (it.pret) nbPrets++;
+  }
+  if (nbPrets >= state.guideMods.items.length) {
+    fermerModalModsManquants();
+    showToast("Tous les mods requis sont maintenant téléchargés et prêts.", "ok");
+    return;
+  }
+  if (state.guideMods.items[state.guideMods.index]?.pret) {
+    const suivant = state.guideMods.items.findIndex((it) => !it.pret);
+    if (suivant >= 0) state.guideMods.index = suivant;
+  }
+  rendreModalModsManquants();
+}
+
+function rendreModalModsManquants() {
+  const { items, index } = state.guideMods;
+  if (!items.length) return;
+  const nbPrets = items.filter((it) => it.pret).length;
+  const cur = items[Math.max(0, Math.min(index, items.length - 1))];
+
+  const title = document.getElementById("guide-mods-title");
+  if (title) title.textContent = `Mods à récupérer (${index + 1} / ${items.length})`;
+  const counter = document.getElementById("guide-mods-counter");
+  if (counter) counter.textContent = `${nbPrets} prêt(s) / ${items.length}`;
+  const prog = document.getElementById("guide-mods-progress");
+  if (prog) prog.style.width = `${Math.round((nbPrets / items.length) * 100)}%`;
+
+  const nomEl = document.getElementById("guide-mod-nom");
+  if (nomEl) nomEl.textContent = cur.nom;
+  const idEl = document.getElementById("guide-mod-id");
+  if (idEl) idEl.textContent = `ID Workshop : ${cur.id}`;
+
+  const badge = document.getElementById("guide-mod-badge");
+  if (badge) {
+    if (cur.pret) {
+      badge.className = "badge badge-ok";
+      badge.textContent = "PRÊT";
+    } else if (cur.statut === "MAJ_ATTENTE") {
+      badge.className = "badge badge-warn";
+      badge.textContent = "MÀJ REQUISE";
+    } else {
+      badge.className = "badge badge-warn";
+      badge.textContent = "MANQUANT";
+    }
+  }
+
+  const consigne = document.getElementById("guide-mod-consigne");
+  if (consigne) {
+    consigne.innerHTML = cur.pret
+      ? "Ce mod est <strong>détecté en local</strong>. Passe au suivant si la liste n’est pas terminée."
+      : cur.statut === "MAJ_ATTENTE"
+        ? "Clique sur <strong>Ouvrir dans Steam</strong> pour vérifier la mise à jour, puis passe au suivant."
+        : "Clique sur <strong>Ouvrir dans Steam</strong>, clique sur <strong>S’abonner</strong> dans le Workshop, puis passe au suivant.";
+  }
+
+  const btnSuivant = document.getElementById("guide-btn-suivant");
+  if (btnSuivant) btnSuivant.style.display = items.length > 1 ? "" : "none";
+
+  const list = document.getElementById("guide-mods-list");
+  if (list) {
+    list.innerHTML = items
+      .map((it, i) => {
+        const cls = "guide-item" + (i === index ? " active" : "") + (it.pret ? " done" : "");
+        const tag = it.pret ? "PRÊT" : it.statut === "MAJ_ATTENTE" ? "MÀJ" : "À AJOUTER";
+        return `<div class="${cls}" onclick="guideSelectionnerIndex(${i})">
+          <div class="guide-item-left">
+            <span class="guide-dot"></span>
+            <span class="guide-item-name">${esc(it.nom)}</span>
+          </div>
+          <span style="font-size:10px;color:var(--text-dim);flex-shrink:0;">${tag}</span>
+        </div>`;
+      })
+      .join("");
+  }
+}
+
+function guideSelectionnerIndex(i) {
+  if (!state.guideMods || !state.guideMods.items.length) return;
+  state.guideMods.index = Math.max(0, Math.min(Number(i) || 0, state.guideMods.items.length - 1));
+  rendreModalModsManquants();
+}
+
+async function guideOuvrirModCourant() {
+  const it = state.guideMods.items[state.guideMods.index];
+  if (!it) return;
+  await ouvrirModSteam(it.id);
+  setStatus(`Fiche Steam ouverte : ${it.nom}`, "warn");
+}
+
+function guidePasserAuSuivant() {
+  const { items, index } = state.guideMods;
+  if (items.length <= 1) return;
+  for (let off = 1; off <= items.length; off++) {
+    const ni = (index + off) % items.length;
+    if (!items[ni].pret) {
+      state.guideMods.index = ni;
+      rendreModalModsManquants();
+      return;
+    }
+  }
+  state.guideMods.index = (index + 1) % items.length;
+  rendreModalModsManquants();
 }
 
 async function ouvrirTelechargementsSteam() {

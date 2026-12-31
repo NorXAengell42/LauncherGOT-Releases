@@ -905,6 +905,113 @@ html, body {
   display: flex;
   flex-direction: column;
 }
+.modal-box.modal-guide {
+  width: min(500px, 90vw);
+  max-height: 80vh;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.guide-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.guide-head h3 { margin-bottom: 0; }
+.guide-progress {
+  height: 4px;
+  background: #101318;
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+.guide-progress-bar {
+  height: 100%;
+  width: 0%;
+  background: var(--green);
+  transition: width 0.2s ease;
+}
+.guide-card {
+  background: #101318;
+  border: 1px solid var(--border-bright);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.guide-card-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.guide-card-top strong {
+  display: block;
+  font-size: 13.5px;
+  color: var(--text);
+  word-break: break-word;
+}
+.guide-mod-id {
+  font-size: 11px;
+  color: var(--text-dim);
+  margin-top: 2px;
+}
+.guide-consigne {
+  font-size: 12px;
+  line-height: 1.45;
+  color: #cfd4dc;
+  margin: 0;
+}
+.guide-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.guide-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 190px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+.guide-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  font-size: 12px;
+  background: rgba(255,255,255,0.02);
+  border: 1px solid var(--border);
+  cursor: pointer;
+}
+.guide-item:hover { border-color: var(--border-bright); }
+.guide-item.active {
+  border-color: var(--accent);
+  background: rgba(255,255,255,0.06);
+}
+.guide-item.done {
+  opacity: 0.72;
+}
+.guide-item-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.guide-dot {
+  width: 8px;
+  height: 8px;
+  flex-shrink: 0;
+  background: var(--amber, #d69e2e);
+}
+.guide-item.done .guide-dot { background: var(--green); }
+.guide-item-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .changelog-content {
   overflow-y: auto;
   max-height: 52vh;

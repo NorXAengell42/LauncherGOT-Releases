@@ -71,7 +71,7 @@ from requete_a2s import interroger_info_a2s, interroger_joueurs_a2s
 from themes_got import options_themes
 from verification_maj import lire_etat_maj_en_cache, verifier_maj_mods
 
-VERSION_LAUNCHER = "v3.2.3-web"
+VERSION_LAUNCHER = "v3.2.4-web"
 INTERVALLE_SECOURS_SEC = 8.0
 
 
@@ -142,6 +142,10 @@ class ApiLauncherGOT:
         self.client_ws = None
         self.ws_etat = "deconnecte"
         self._boucle_demarree = False
+        self._surveillant_lock = threading.Lock()
+        self._surveillant_actif = False
+        self._surveillant_ids = set()
+        self._surveillant_debut = 0.0
 
     def attacher_fenetre(self, window):
         """Associe la fenêtre pywebview pour les notifications Python -> JS."""
@@ -558,12 +562,133 @@ class ApiLauncherGOT:
 
     def installer_mods_manquants_mission(self, ids_manquants):
         """Ouvre les fiches Steam Workshop des mods manquants pour la prochaine mission."""
+        propres = []
         for mid in ids_manquants or []:
             propre = str(mid or "").strip().lstrip("@")
             if propre.isdigit():
+                propres.append(propre)
                 ouvrir_mod_steam(propre)
         ouvrir_telechargements_steam()
+        if propres:
+            self._demarrer_surveillant_mods(propres)
         return True
+
+    def _signature_acf(self):
+        """Retourne (mtime_ns, size) d'appworkshop_107410.acf pour détecter un changement local."""
+        try:
+            if self.chemin_acf and os.path.isfile(self.chemin_acf):
+                st = os.stat(self.chemin_acf)
+                return (st.st_mtime_ns, st.st_size)
+        except OSError:
+            pass
+        return (0, 0)
+
+    def _signature_dossiers_surveilles(self, ids_cibles):
+        """Retourne une signature légère des dossiers Workshop surveillés."""
+        if not self.dossier_workshop:
+            return ()
+        etats = []
+        for mid in sorted(ids_cibles):
+            chemin = os.path.join(self.dossier_workshop, mid)
+            try:
+                if os.path.isdir(chemin):
+                    st = os.stat(chemin)
+                    etats.append((mid, st.st_mtime_ns, len(os.listdir(chemin))))
+                else:
+                    etats.append((mid, 0, 0))
+            except OSError:
+                etats.append((mid, 0, 0))
+        return tuple(etats)
+
+    def _demarrer_surveillant_mods(self, ids_cibles):
+        """
+        Lance une surveillance locale conditionnelle (zéro polling H24, zéro réseau).
+        S'arrête automatiquement dès que tous les mods surveillés sont téléchargés et prêts,
+        ou après un délai de sécurité de 30 minutes.
+        """
+        propres = {str(m).strip().lstrip("@") for m in (ids_cibles or []) if str(m).strip().lstrip("@").isdigit()}
+        if not propres:
+            return
+        with self._surveillant_lock:
+            self._surveillant_ids.update(propres)
+            self._surveillant_debut = time.monotonic()
+            if self._surveillant_actif:
+                return
+            self._surveillant_actif = True
+        threading.Thread(target=self._boucle_surveillance_mods, daemon=True).start()
+
+    def _boucle_surveillance_mods(self):
+        """Surveille l'apparition/MàJ des mods Workshop ciblés après un clic de téléchargement."""
+        derniere_sig_acf = self._signature_acf()
+        with self._surveillant_lock:
+            ids_init = set(self._surveillant_ids)
+        derniere_sig_dossiers = self._signature_dossiers_surveilles(ids_init)
+        duree_max_sec = 1800.0
+
+        try:
+            while not self._stop_event.wait(2.0):
+                with self._surveillant_lock:
+                    ids_cibles = set(self._surveillant_ids)
+                    debut = self._surveillant_debut
+                if not ids_cibles:
+                    break
+                if (time.monotonic() - debut) > duree_max_sec:
+                    break
+
+                self.dossier_workshop, self.chemin_acf = trouver_workshop_arma3(self.bibliotheques)
+                sig_acf = self._signature_acf()
+                sig_dossiers = self._signature_dossiers_surveilles(ids_cibles)
+                if sig_acf == derniere_sig_acf and sig_dossiers == derniere_sig_dossiers:
+                    continue
+                derniere_sig_acf = sig_acf
+                derniere_sig_dossiers = sig_dossiers
+
+                anciens_ids = set(self.mods_par_id.keys())
+                mods_locaux = self._scanner_mods_locaux()
+                nouveaux_par_id = {m["id"]: m for m in mods_locaux}
+
+                with self._verrou:
+                    profil = self.profil_serveur
+                mods_res = (
+                    verifier_mods_profil(profil, self.dossier_workshop, self.chemin_acf)
+                    if profil
+                    else []
+                )
+                statuts_par_id = {str(m.get("id")): m.get("statut") for m in mods_res}
+
+                prets = set()
+                noms_prets = []
+                for mid in ids_cibles:
+                    if mid in statuts_par_id:
+                        if statuts_par_id[mid] == "OK":
+                            prets.add(mid)
+                            info = nouveaux_par_id.get(mid)
+                            noms_prets.append(info["nom"] if info else f"Mod {mid}")
+                    elif mid in nouveaux_par_id:
+                        prets.add(mid)
+                        noms_prets.append(nouveaux_par_id[mid]["nom"])
+
+                if prets:
+                    with self._surveillant_lock:
+                        self._surveillant_ids.difference_update(prets)
+                    with self._verrou:
+                        if profil:
+                            self.resultats_mods_serveur = mods_res
+                    threading.Thread(target=self._tache_jonctions, daemon=True).start()
+                    self._appliquer_selection_serveur(erreur="", interroger_a2s=False)
+                    self._executer_js(
+                        "__got_on_mods_local_updated",
+                        mods_locaux,
+                        noms_prets,
+                    )
+                elif set(nouveaux_par_id.keys()) != anciens_ids:
+                    self._appliquer_selection_serveur(erreur="", interroger_a2s=False)
+                    self._executer_js("__got_on_mods_local_updated", mods_locaux, [])
+        finally:
+            with self._surveillant_lock:
+                self._surveillant_actif = False
+                if (time.monotonic() - self._surveillant_debut) > duree_max_sec:
+                    self._surveillant_ids.clear()
 
     def _traiter_statut_serveur(self, statut, erreur):
         with self._verrou:
@@ -687,31 +812,53 @@ class ApiLauncherGOT:
         return self.obtenir_details_workshop_mod(mod_id)
 
     def forcer_maj_mods_manquants(self):
-        """Ouvre Steam Workshop pour les mods manquants ou en attente de MàJ + téléchargements."""
+        """
+        Revérifie d'abord l'état local (débloque immédiatement si déjà téléchargé).
+        Sinon ouvre Steam Workshop pour les mods manquants/MàJ et démarre la surveillance
+        locale conditionnelle jusqu'à la fin du téléchargement.
+        """
         with self._verrou:
+            profil = self.profil_serveur
             mods_res = list(self.resultats_mods_serveur)
-        cibles = [
-            str(m["id"])
-            for m in mods_res
-            if m.get("statut") in ("MANQUANT", "MAJ_ATTENTE") and str(m.get("id", "")).isdigit()
-        ]
-        for mid in cibles[:5]:
-            try:
-                ouvrir_mod_steam(mid)
-            except Exception:
-                pass
-        try:
-            ouvrir_telechargements_steam()
-        except Exception:
-            pass
+
+        if profil:
+            self.dossier_workshop, self.chemin_acf = trouver_workshop_arma3(self.bibliotheques)
+            mods_res = verifier_mods_profil(profil, self.dossier_workshop, self.chemin_acf)
+            with self._verrou:
+                self.resultats_mods_serveur = mods_res
+
+        items = []
+        for m in mods_res:
+            statut = m.get("statut")
+            mid = str(m.get("id", ""))
+            if statut in ("MANQUANT", "MAJ_ATTENTE") and mid.isdigit():
+                nom = str(m.get("nom") or "").strip()
+                if not nom:
+                    with self._verrou:
+                        nom = str((self.mods_par_id.get(mid) or {}).get("nom") or f"Mod {mid}")
+                items.append({"id": mid, "nom": nom, "statut": statut})
+
+        cibles = [it["id"] for it in items]
+        if not cibles:
+            mods_locaux = self._scanner_mods_locaux()
+            threading.Thread(target=self._tache_jonctions, daemon=True).start()
+            self._appliquer_selection_serveur(erreur="", interroger_a2s=False)
+            self._executer_js("__got_on_mods_local_updated", mods_locaux, [])
+            return {
+                "ok": True,
+                "deja_prets": True,
+                "nb": 0,
+                "items": [],
+                "message": "Tous les mods requis sont déjà téléchargés et prêts.",
+            }
+
+        self._demarrer_surveillant_mods(cibles)
         return {
-            "ok": bool(cibles),
-            "nb": len(cibles),
-            "message": (
-                f"{len(cibles)} mod(s) à récupérer : pages Steam ouvertes et téléchargements lancés."
-                if cibles
-                else "Aucun mod manquant ou à mettre à jour."
-            ),
+            "ok": True,
+            "deja_prets": False,
+            "nb": len(items),
+            "items": items,
+            "message": f"{len(items)} mod(s) à récupérer : suis les étapes une par une.",
         }
 
     def verifier_maj_tous(self, forcer=True):
@@ -937,7 +1084,10 @@ class ApiLauncherGOT:
         return ""
 
     def ouvrir_mod_steam(self, mod_id):
-        ouvrir_mod_steam(str(mod_id))
+        propre = str(mod_id or "").strip().lstrip("@")
+        ouvrir_mod_steam(propre)
+        if propre.isdigit():
+            self._demarrer_surveillant_mods([propre])
         return True
 
     def ouvrir_dossier_mod(self, mod_id):

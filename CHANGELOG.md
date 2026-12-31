@@ -4,6 +4,14 @@ Retrouvez ici, de façon claire et concise, l'évolution du **Launcher G.O.T**.
 
 ---
 
+## v3.2.4-web — 31 décembre 2026
+*Assistant guidé « un par un » pour l'abonnement aux mods manquants.*
+
+### Améliorations
+- **Modale guidée mods manquants / MàJ** : au lieu d'ouvrir plusieurs pages Steam Workshop d'un coup, le launcher ouvre une fenêtre dédiée avec barre de progression, carte du mod courant (*Ouvrir dans Steam* / *Passer au suivant*), bouton *Téléchargements Steam* et détection automatique dès qu'un mod est installé en local.
+
+---
+
 ## v3.2.3-web — 31 décembre 2026
 *Fiabilisation de l'auto-mise à jour (.exe) et sauvegarde de la fenêtre.*
 
