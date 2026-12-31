@@ -14,10 +14,7 @@ import time
 import urllib.request
 import webbrowser
 
-try:
-    import winsound
-except ImportError:
-    winsound = None
+# Sons système volontairement désactivés dans le launcher
 
 from auto_update import telecharger_et_preparer_maj, verifier_mise_a_jour
 from client_ws import ClientStatutWS
@@ -74,7 +71,7 @@ from requete_a2s import interroger_info_a2s, interroger_joueurs_a2s
 from themes_got import options_themes
 from verification_maj import lire_etat_maj_en_cache, verifier_maj_mods
 
-VERSION_LAUNCHER = "v3.2.0-web"
+VERSION_LAUNCHER = "v3.2.1-web"
 INTERVALLE_SECOURS_SEC = 8.0
 
 
@@ -423,11 +420,13 @@ class ApiLauncherGOT:
 
     def _resume_serveur(self, s):
         sid = s.get("serveur_id", "")
-        nom_defaut = "Serveur G.O.T"
+        nom_defaut = "Serveur"
         if sid == "vps_liberation":
             nom_defaut = "Libération"
-        elif sid == "milsim":
+        elif sid == "vps_milsim":
             nom_defaut = "MilSim"
+        elif sid == "local":
+            nom_defaut = "Serveur local"
         return {
             "serveur_id": sid,
             "origine": s.get("origine", ""),
@@ -484,18 +483,6 @@ class ApiLauncherGOT:
         mods_bloquants = (nb_manquants + nb_maj) > 0
         pret = en_ligne and not mods_bloquants and bool(self.arma3_exe)
 
-        # Ne jamais jouer de bip sonore au premier chargement du statut (évite le faux « son d'erreur » au lancement)
-        if (
-            self._premier_statut_recu
-            and pret
-            and not self.serveur_etait_pret
-            and self.config.get("notif_serveur_pret", True)
-        ):
-            if winsound is not None:
-                try:
-                    winsound.MessageBeep(winsound.MB_ICONASTERISK)
-                except Exception:
-                    pass
         self._premier_statut_recu = True
         self.serveur_etait_pret = pret
 

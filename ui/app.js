@@ -316,7 +316,7 @@ window.__got_on_serveur = function (payload) {
 
   const st = state.statutServeur || {};
   const enLigne = Boolean(st.en_ligne);
-  const nom = st.profil_nom || "Serveur G.O.T";
+  const nom = st.profil_nom || st.nom_serveur || (st.serveur_id === "local" ? "Serveur local" : (st.serveur_id || "Serveur"));
   const mission = st.mission || "Mission en attente";
   const maxP = st.max_joueurs || 40;
   const nbJ = state.joueursServeur.length;

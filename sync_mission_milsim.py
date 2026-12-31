@@ -384,6 +384,13 @@ def synchroniser_mission_milsim_vps(serveur_milsim_actif=None, chemin_env=CHEMIN
         _installer_fichier_vps(donnees_pbo, chemin_pbo_vps, mode="0644")
         telecharge = True
 
+    # Fallback Linux : si le bot n'a pas fourni addons[], les extraire sur le VPS via HEMTT
+    if not addons_mission:
+        addons_vps = _extraire_addons_pbo_vps(cvps, chemin_pbo_vps)
+        if addons_vps:
+            addons_mission = addons_vps
+            log.info("Addons extraits via HEMTT sur le VPS (%d entrées).", len(addons_mission))
+
     # Résoudre la liste de mods à partir de la base + des addons[] envoyés par la mission
     mods_base_txt = _lire_texte_vps(VPS_MODS_BASE)
     mods_base = [
@@ -501,6 +508,39 @@ def synchroniser_mission_milsim_vps(serveur_milsim_actif=None, chemin_env=CHEMIN
     }
 
 
+def _extraire_addons_pbo_vps(cvps, chemin_pbo_vps):
+    """Extrait addons[] d'un PBO de mission directement sur le VPS via HEMTT Linux."""
+    py_script = (
+        "import json, os, re, subprocess, tempfile\n"
+        f"pbo = {chemin_pbo_vps!r}\n"
+        "if not os.path.isfile(pbo): print('[]'); raise SystemExit(0)\n"
+        "with tempfile.TemporaryDirectory(prefix='xeno_sqm_') as d:\n"
+        "    sqm = os.path.join(d, 'mission.sqm')\n"
+        "    r = subprocess.run(['/usr/local/bin/hemtt', 'utils', 'pbo', 'extract', pbo, 'mission.sqm', sqm], capture_output=True)\n"
+        "    if r.returncode != 0 or not os.path.isfile(sqm): print('[]'); raise SystemExit(0)\n"
+        "    raw = open(sqm, 'rb').read()\n"
+        "    if raw[:4] == b'\\x00raP':\n"
+        "        txt_path = os.path.join(d, 'mission.cpp')\n"
+        "        r2 = subprocess.run(['/usr/local/bin/hemtt', 'utils', 'config', 'derapify', sqm, '-f', 'cpp', txt_path], capture_output=True)\n"
+        "        if r2.returncode != 0 or not os.path.isfile(txt_path): print('[]'); raise SystemExit(0)\n"
+        "        txt = open(txt_path, 'r', encoding='utf-8', errors='replace').read()\n"
+        "    else:\n"
+        "        txt = raw.decode('utf-8', errors='replace')\n"
+        "    m = re.search(r'addons\\[\\]\\s*=\\s*\\{([^}]*)\\}\\s*;', txt, re.S | re.I)\n"
+        "    addons = sorted(set(re.findall(r'\"([^\"]+)\"', m.group(1))), key=str.lower) if m else []\n"
+        "    print(json.dumps(addons))\n"
+    )
+    cmd = f"sudo -n python3 -c {shlex.quote(py_script)}"
+    code, out, _ = cvps._executer_ssh(cmd, timeout=30)
+    if code != 0 or not out.strip():
+        return []
+    try:
+        res = json.loads(out.strip().splitlines()[-1])
+        return [a for a in res if isinstance(a, str) and a.strip()]
+    except Exception:
+        return []
+
+
 def lancer_telechargement_mods_vps(ids_manquants):
     """Lance en arrière-plan sur le VPS le téléchargement SteamCMD des mods Workshop manquants."""
     ids_propres = [str(m).strip().lstrip("@") for m in ids_manquants if re.fullmatch(r"\d+", str(m).strip().lstrip("@"))]
@@ -528,8 +568,23 @@ def lancer_telechargement_mods_vps(ids_manquants):
         "    echo \"--- $ID essai $ESSAI/3 $(date -Iseconds) ---\"\n"
         "    if \"$STEAMCMD\" +force_install_dir \"$WORK\" +login groupeoperationterrestre +workshop_download_item 107410 \"$ID\" validate +quit; then\n"
         "      if [[ -d \"$WORK/steamapps/workshop/content/107410/$ID\" ]]; then\n"
+        "        python3 - \"$WORK/steamapps/workshop/content/107410/$ID\" <<'PY'\n"
+        "import os, sys\n"
+        "base = sys.argv[1]\n"
+        "for root, dirs, files in os.walk(base, topdown=False):\n"
+        "    for name in files:\n"
+        "        low = name.lower()\n"
+        "        if low.endswith(('.pbo', '.bisign', '.bikey')) and name != low:\n"
+        "            src, dst = os.path.join(root, name), os.path.join(root, low)\n"
+        "            if not os.path.exists(dst): os.rename(src, dst)\n"
+        "    for name in dirs:\n"
+        "        low = name.lower()\n"
+        "        if low in ('addons', 'keys') and name != low:\n"
+        "            src, dst = os.path.join(root, name), os.path.join(root, low)\n"
+        "            if not os.path.exists(dst): os.rename(src, dst)\n"
+        "PY\n"
         "        ln -sfn \"$WORK/steamapps/workshop/content/107410/$ID\" \"$SRV/@$ID\"\n"
-        "        echo \"[LINK] @$ID créé\"\n"
+        "        echo \"[LINK] @$ID créé (noms normalisés en minuscules)\"\n"
         "        break\n"
         "      fi\n"
         "    fi\n"

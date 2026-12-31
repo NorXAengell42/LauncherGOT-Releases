@@ -4,6 +4,19 @@ Retrouvez ici, de façon claire et concise, l'évolution du **Launcher G.O.T**.
 
 ---
 
+## v3.2.1-web — 31 décembre 2026
+*Correctifs d'interface, noms de serveurs réels et suppression des sons système.*
+
+### Améliorations
+- **Noms de serveurs exacts** : affichage du vrai nom du serveur (au lieu d'un libellé générique *Serveur G.O.T*).
+- **Liste des mods serveur mieux espacée** : ajout d'une marge à droite dans l'encart des mods requis pour éviter le chevauchement avec la barre de défilement.
+
+### Correctifs
+- **Suppression complète des sons système** : plus aucun bip Windows au chargement ou lors d'un changement d'état du serveur.
+- **Mises à jour et sécurité** : intégration des derniers correctifs d'activation et d'affichage du changelog.
+
+---
+
 ## v3.2.0-web — 31 décembre 2026
 *Activation sécurisée par appareil & accès direct au code source.*
 
