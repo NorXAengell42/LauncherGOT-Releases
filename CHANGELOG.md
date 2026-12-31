@@ -4,6 +4,21 @@ Retrouvez ici, de façon claire et concise, l'évolution du **Launcher G.O.T**.
 
 ---
 
+## v3.2.5-web — 31 décembre 2026
+*Confirmation du profil Arma 3, fenêtre librement déplaçable/redimensionnable et liste des mods manquants épurée.*
+
+### Améliorations
+- **Confirmation du profil Arma 3** : avant d’envoyer une demande d’activation, une fenêtre permet de choisir/confirmer quel profil Arma 3 transmettre (ou d’annuler pour en créer un nouveau). Aucune autre donnée personnelle n’est envoyée.
+- **Modale guidée mods manquants / MàJ** : les mods détectés comme prêts sont désormais retirés automatiquement de la liste affichée, et la sélection passe toute seule au suivant (avec barre de progression globale).
+- **Mods serveur triés** : les mods manquants ou à mettre à jour s’affichent en priorité tout en haut de la liste.
+- **Fenêtre librement déplaçable et redimensionnable** : déplacement possible depuis les zones neutres de l’interface et poignées de redimensionnement natives sur les 4 bords et 4 coins.
+- **Surveillance locale conditionnelle** : lorsqu’un joueur clique pour récupérer un mod manquant, le launcher surveille sa fin de téléchargement et débloque automatiquement **REJOINDRE** (zéro vérification H24).
+
+### Correctifs
+- **Onglet Paramètres** : le bas des formulaires n’est plus tronqué (`overflow` corrigé et hauteur par défaut portée à `800 px`).
+
+---
+
 ## v3.2.4-web — 31 décembre 2026
 *Assistant guidé « un par un » pour l'abonnement aux mods manquants.*
 

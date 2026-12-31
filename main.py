@@ -20,7 +20,7 @@ from config_joueur import charger_config_joueur
 from pont_ui import VERSION_LAUNCHER, ApiLauncherGOT
 
 LARGEUR_DEFAUT = 1180
-HAUTEUR_DEFAUT = 760
+HAUTEUR_DEFAUT = 800
 LARGEUR_MIN = 940
 HAUTEUR_MIN = 600
 

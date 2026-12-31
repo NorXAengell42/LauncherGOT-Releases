@@ -5,6 +5,7 @@ Réutilise l'intégralité des modules métier existants sans duplication.
 """
 
 import base64
+import ctypes
 import json
 import mimetypes
 import os
@@ -71,7 +72,7 @@ from requete_a2s import interroger_info_a2s, interroger_joueurs_a2s
 from themes_got import options_themes
 from verification_maj import lire_etat_maj_en_cache, verifier_maj_mods
 
-VERSION_LAUNCHER = "v3.2.4-web"
+VERSION_LAUNCHER = "v3.2.5-web"
 INTERVALLE_SECOURS_SEC = 8.0
 
 
@@ -263,6 +264,67 @@ class ApiLauncherGOT:
         except Exception:
             return False
 
+    def _obtenir_hwnd(self):
+        """Retourne le HWND natif Windows de la fenêtre pywebview."""
+        if self._window is None or os.name != "nt":
+            return 0
+        try:
+            native = getattr(self._window, "native", None)
+            if native is not None and hasattr(native, "Handle"):
+                return int(native.Handle.ToInt64())
+        except Exception:
+            pass
+        try:
+            titre = getattr(self._window, "title", "") or ""
+            if titre:
+                return int(ctypes.windll.user32.FindWindowW(None, titre))
+        except Exception:
+            pass
+        return 0
+
+    def fenetre_deplacer(self):
+        """Lance un déplacement natif Windows (zones neutres hors barre de titre)."""
+        if os.name != "nt" or self._fenetre_maximisee:
+            return False
+        hwnd = self._obtenir_hwnd()
+        if not hwnd:
+            return False
+        try:
+            u32 = ctypes.windll.user32
+            u32.ReleaseCapture()
+            u32.SendMessageW(hwnd, 0x00A1, 2, 0)  # WM_NCLBUTTONDOWN, HTCAPTION
+            return True
+        except Exception:
+            return False
+
+    def fenetre_redimensionner(self, bord):
+        """Lance un redimensionnement natif Windows depuis un bord ou coin (frameless)."""
+        if os.name != "nt" or self._fenetre_maximisee:
+            return False
+        codes = {
+            "w": 1,   # WMSZ_LEFT
+            "e": 2,   # WMSZ_RIGHT
+            "n": 3,   # WMSZ_TOP
+            "nw": 4,  # WMSZ_TOPLEFT
+            "ne": 5,  # WMSZ_TOPRIGHT
+            "s": 6,   # WMSZ_BOTTOM
+            "sw": 7,  # WMSZ_BOTTOMLEFT
+            "se": 8,  # WMSZ_BOTTOMRIGHT
+        }
+        code = codes.get(str(bord or "").lower())
+        if not code:
+            return False
+        hwnd = self._obtenir_hwnd()
+        if not hwnd:
+            return False
+        try:
+            u32 = ctypes.windll.user32
+            u32.ReleaseCapture()
+            u32.SendMessageW(hwnd, 0x0112, 0xF000 + code, 0)  # WM_SYSCOMMAND, SC_SIZE | code
+            return True
+        except Exception:
+            return False
+
     def fenetre_fermer(self):
         self.fermer()
         if self._window is None:
@@ -351,9 +413,14 @@ class ApiLauncherGOT:
                 return {"statut": "en_verification", "empreinte_courte": code, "a_jeton": False}
             return dict(self._etat_activation)
 
-    def demander_activation_appareil(self):
+    def demander_activation_appareil(self, profil_choisi=None):
         url = (self.config.get("url_statut_distant") or "").strip()
-        profil = (self.config.get("nom_profil_arma") or "").strip()
+        profil = str(profil_choisi or "").strip()
+        if profil:
+            self.config["nom_profil_arma"] = profil
+            sauvegarder_config_joueur(self.config)
+        else:
+            profil = (self.config.get("nom_profil_arma") or "").strip()
         if not profil:
             profils = lister_profils_arma3()
             profil = profils[0] if profils else "Joueur"
@@ -418,7 +485,14 @@ class ApiLauncherGOT:
             info = interroger_info_a2s(hote, p, timeout=0.6)
             if info:
                 ping_ms = max(1, int((time.monotonic() - t0) * 1000))
-                joueurs = interroger_joueurs_a2s(hote, p, timeout=0.6) or []
+                joueurs_map = interroger_joueurs_a2s(hote, p, timeout=0.6)
+                if isinstance(joueurs_map, dict):
+                    joueurs = [
+                        {"nom": str(nom), "duree_texte": str(duree)}
+                        for nom, duree in sorted(joueurs_map.items(), key=lambda kv: kv[0].lower())
+                    ]
+                else:
+                    joueurs = []
                 return joueurs, ping_ms
         return [], None
 
@@ -519,6 +593,14 @@ class ApiLauncherGOT:
             if (en_ligne and interroger_a2s)
             else ([], None)
         )
+        if not joueurs and isinstance(statut_actif, dict):
+            joueurs_statut = statut_actif.get("joueurs_arma") or []
+            if isinstance(joueurs_statut, list) and joueurs_statut:
+                joueurs = [
+                    {"nom": str(n), "duree_texte": ""}
+                    for n in joueurs_statut
+                    if str(n).strip()
+                ]
         payload = {
             "statut": statut_actif,
             "serveurs": resumes,

@@ -37,7 +37,7 @@
           <div class="brand-badge"><div class="brand-badge-inner">GOT</div></div>
           <div class="brand-txt">
             <strong>Launcher</strong>
-            <span><span id="app-version">v3.2.4-web</span> · Arma 3</span>
+            <span><span id="app-version">v3.2.5-web</span> · Arma 3</span>
           </div>
         </div>
 
@@ -355,6 +355,37 @@
       <div class="changelog-content" id="changelog-content">Chargement…</div>
       <div class="modal-actions">
         <button class="btn-flat primary" onclick="fermerChangelog()">Fermer</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Poignées invisibles de redimensionnement (mode frameless) -->
+  <div class="resize-handle resize-n" data-edge="n"></div>
+  <div class="resize-handle resize-s" data-edge="s"></div>
+  <div class="resize-handle resize-e" data-edge="e"></div>
+  <div class="resize-handle resize-w" data-edge="w"></div>
+  <div class="resize-handle resize-nw" data-edge="nw"></div>
+  <div class="resize-handle resize-ne" data-edge="ne"></div>
+  <div class="resize-handle resize-sw" data-edge="sw"></div>
+  <div class="resize-handle resize-se" data-edge="se"></div>
+
+  <!-- Modale confirmation profil Arma 3 avant demande d'activation -->
+  <div class="modal-backdrop" id="modal-activation-profil" onclick="if (event.target === this) fermerModalActivationProfil()">
+    <div class="modal-box">
+      <h3>Confirmer le profil Arma 3</h3>
+      <p style="font-size:12.5px;color:var(--text-dim);line-height:1.45;margin-bottom:10px;">
+        Seul le nom de ce profil Arma 3 sera envoyé avec votre demande d’activation pour que le staff puisse vous identifier. Aucune autre donnée personnelle n’est transmise.
+      </p>
+      <div class="field-row">
+        <label>Profil Arma 3 à utiliser</label>
+        <select class="select-box" id="modal-activation-profil-select" style="max-width:none;"></select>
+      </div>
+      <div style="font-size:11px;color:var(--text-dim);line-height:1.4;">
+        Si vous souhaitez utiliser un autre nom, cliquez sur <strong>Annuler</strong>, créez le profil dans Arma 3 puis relancez la demande.
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn-flat" onclick="fermerModalActivationProfil()">Annuler</button>
+        <button type="button" class="btn-flat primary" id="btn-valider-activation-profil" onclick="validerActivationAvecProfil()">Envoyer la demande</button>
       </div>
     </div>
   </div>

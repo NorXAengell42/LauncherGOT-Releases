@@ -793,7 +793,11 @@ html, body {
   grid-template-columns: 1fr 1fr;
   gap: 12px;
   align-content: start;
-  padding-bottom: 10px;
+  padding-bottom: 24px;
+  padding-right: 4px;
+}
+.params-scroll .panel {
+  overflow: visible;
 }
 .field-row {
   display: flex;
@@ -1125,3 +1129,17 @@ html, body {
   color: var(--border);
   margin: 0 6px;
 }
+
+/* Poignées invisibles de redimensionnement (mode frameless) */
+.resize-handle {
+  position: fixed;
+  z-index: 9999;
+}
+.resize-n { top: 0; left: 10px; right: 10px; height: 5px; cursor: ns-resize; }
+.resize-s { bottom: 0; left: 10px; right: 10px; height: 5px; cursor: ns-resize; }
+.resize-e { right: 0; top: 10px; bottom: 10px; width: 5px; cursor: ew-resize; }
+.resize-w { left: 0; top: 10px; bottom: 10px; width: 5px; cursor: ew-resize; }
+.resize-nw { top: 0; left: 0; width: 12px; height: 12px; cursor: nwse-resize; }
+.resize-ne { top: 0; right: 0; width: 12px; height: 12px; cursor: nesw-resize; }
+.resize-sw { bottom: 0; left: 0; width: 12px; height: 12px; cursor: nesw-resize; }
+.resize-se { bottom: 0; right: 0; width: 12px; height: 12px; cursor: nwse-resize; }

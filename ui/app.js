@@ -250,11 +250,47 @@ async function demanderActivation() {
   if (!a || !a.demander_activation_appareil) return;
   if (state.activation && state.activation.statut === "banni") return;
   if (secondesCooldownActivation() > 0) return;
+  ouvrirModalActivationProfil();
+}
+
+function ouvrirModalActivationProfil() {
+  const modal = document.getElementById("modal-activation-profil");
+  const sel = document.getElementById("modal-activation-profil-select");
+  if (!modal || !sel) return;
+  const profils = Array.isArray(state.profilsArma) ? state.profilsArma.filter(Boolean) : [];
+  const actif = String((state.config && state.config.nom_profil_arma) || "").trim();
+  const options = profils.length ? [...profils] : [];
+  if (actif && !options.includes(actif)) options.unshift(actif);
+  if (!options.length) options.push("Joueur");
+  sel.innerHTML = options
+    .map((p) => `<option value="${esc(p)}">${esc(p)}</option>`)
+    .join("");
+  sel.value = actif && options.includes(actif) ? actif : options[0];
+  modal.classList.add("show");
+}
+
+function fermerModalActivationProfil() {
+  const modal = document.getElementById("modal-activation-profil");
+  if (modal) modal.classList.remove("show");
+}
+
+async function validerActivationAvecProfil() {
+  const a = api();
+  if (!a || !a.demander_activation_appareil) return;
+  const sel = document.getElementById("modal-activation-profil-select");
+  const profil = sel ? String(sel.value || "").trim() : "";
+  fermerModalActivationProfil();
   const btn = document.getElementById("btn-demander-activation");
   if (btn) btn.disabled = true;
   try {
-    const res = await a.demander_activation_appareil();
+    const res = await a.demander_activation_appareil(profil);
     if (res) {
+      if (profil) {
+        if (!state.config) state.config = {};
+        state.config.nom_profil_arma = profil;
+        const cfgSel = document.getElementById("cfg-profil");
+        if (cfgSel) cfgSel.value = profil;
+      }
       state.activation = res;
       if (res.retry_after && res.retry_after > 0) {
         demarrerCooldownActivation(res.retry_after);
@@ -517,9 +553,17 @@ function rendreModsServeur() {
   const cont = document.getElementById("srv-mods-list");
   const sum = document.getElementById("srv-mods-summary");
   if (!cont) return;
-  const mods = [...(state.modsServeur || [])].sort((a, b) =>
-    String(a.nom || a.id || "").localeCompare(String(b.nom || b.id || ""), "fr", { sensitivity: "base" })
-  );
+  const priorite = (st) => {
+    if (st === "MANQUANT") return 0;
+    if (st === "MAJ_ATTENTE") return 1;
+    if (st === "OK") return 2;
+    return 3;
+  };
+  const mods = [...(state.modsServeur || [])].sort((a, b) => {
+    const diff = priorite(a.statut) - priorite(b.statut);
+    if (diff !== 0) return diff;
+    return String(a.nom || a.id || "").localeCompare(String(b.nom || b.id || ""), "fr", { sensitivity: "base" });
+  });
   if (!mods.length) {
     sum.textContent = "—";
     cont.innerHTML = `<div class="empty-msg">Aucun mod requis annoncé par le serveur.</div>`;
@@ -703,11 +747,31 @@ function synchroniserGuideModsManquants() {
 function rendreModalModsManquants() {
   const { items, index } = state.guideMods;
   if (!items.length) return;
-  const nbPrets = items.filter((it) => it.pret).length;
-  const cur = items[Math.max(0, Math.min(index, items.length - 1))];
+  const restants = items
+    .map((it, origIdx) => ({ it, origIdx }))
+    .filter(({ it }) => !it.pret);
+  const nbPrets = items.length - restants.length;
+
+  if (!restants.length) {
+    fermerModalModsManquants();
+    return;
+  }
+
+  let curIdx = Math.max(0, Math.min(index, items.length - 1));
+  if (items[curIdx] && items[curIdx].pret) {
+    curIdx = restants[0].origIdx;
+    state.guideMods.index = curIdx;
+  }
+  const cur = items[curIdx];
+  const posRestant = Math.max(0, restants.findIndex((r) => r.origIdx === curIdx));
 
   const title = document.getElementById("guide-mods-title");
-  if (title) title.textContent = `Mods à récupérer (${index + 1} / ${items.length})`;
+  if (title) {
+    title.textContent =
+      restants.length === 1
+        ? "Mod à récupérer (1 restant)"
+        : `Mods à récupérer (${posRestant + 1} / ${restants.length} restants)`;
+  }
   const counter = document.getElementById("guide-mods-counter");
   if (counter) counter.textContent = `${nbPrets} prêt(s) / ${items.length}`;
   const prog = document.getElementById("guide-mods-progress");
@@ -720,10 +784,7 @@ function rendreModalModsManquants() {
 
   const badge = document.getElementById("guide-mod-badge");
   if (badge) {
-    if (cur.pret) {
-      badge.className = "badge badge-ok";
-      badge.textContent = "PRÊT";
-    } else if (cur.statut === "MAJ_ATTENTE") {
+    if (cur.statut === "MAJ_ATTENTE") {
       badge.className = "badge badge-warn";
       badge.textContent = "MÀJ REQUISE";
     } else {
@@ -734,23 +795,22 @@ function rendreModalModsManquants() {
 
   const consigne = document.getElementById("guide-mod-consigne");
   if (consigne) {
-    consigne.innerHTML = cur.pret
-      ? "Ce mod est <strong>détecté en local</strong>. Passe au suivant si la liste n’est pas terminée."
-      : cur.statut === "MAJ_ATTENTE"
+    consigne.innerHTML =
+      cur.statut === "MAJ_ATTENTE"
         ? "Clique sur <strong>Ouvrir dans Steam</strong> pour vérifier la mise à jour, puis passe au suivant."
         : "Clique sur <strong>Ouvrir dans Steam</strong>, clique sur <strong>S’abonner</strong> dans le Workshop, puis passe au suivant.";
   }
 
   const btnSuivant = document.getElementById("guide-btn-suivant");
-  if (btnSuivant) btnSuivant.style.display = items.length > 1 ? "" : "none";
+  if (btnSuivant) btnSuivant.style.display = restants.length > 1 ? "" : "none";
 
   const list = document.getElementById("guide-mods-list");
   if (list) {
-    list.innerHTML = items
-      .map((it, i) => {
-        const cls = "guide-item" + (i === index ? " active" : "") + (it.pret ? " done" : "");
-        const tag = it.pret ? "PRÊT" : it.statut === "MAJ_ATTENTE" ? "MÀJ" : "À AJOUTER";
-        return `<div class="${cls}" onclick="guideSelectionnerIndex(${i})">
+    list.innerHTML = restants
+      .map(({ it, origIdx }) => {
+        const cls = "guide-item" + (origIdx === curIdx ? " active" : "");
+        const tag = it.statut === "MAJ_ATTENTE" ? "MÀJ" : "À AJOUTER";
+        return `<div class="${cls}" onclick="guideSelectionnerIndex(${origIdx})">
           <div class="guide-item-left">
             <span class="guide-dot"></span>
             <span class="guide-item-name">${esc(it.nom)}</span>
@@ -1224,4 +1284,57 @@ async function verifierMajLauncher() {
   showToast(res.message || "Vérification terminée.", res.ok ? "ok" : "");
 }
 
+function initDragEtResize() {
+  document.querySelectorAll(".resize-handle").forEach((el) => {
+    el.addEventListener("mousedown", (e) => {
+      if (e.button !== 0) return;
+      const bord = el.getAttribute("data-edge");
+      const bridge = api();
+      if (bord && bridge && bridge.fenetre_redimensionner) {
+        e.preventDefault();
+        e.stopPropagation();
+        bridge.fenetre_redimensionner(bord);
+      }
+    });
+  });
+
+  const selecteurInteractif = [
+    "button",
+    "input",
+    "select",
+    "textarea",
+    "label",
+    "a",
+    ".nav-item",
+    ".mod-row",
+    ".guide-item",
+    ".seg-btn",
+    ".win-btn",
+    ".srv-pill",
+    ".update-banner",
+    ".status-link",
+    ".resize-handle",
+    ".modal-box",
+    ".changelog-content",
+  ].join(",");
+
+  document.addEventListener("mousedown", (e) => {
+    if (e.button !== 0) return;
+    const t = e.target;
+    if (!t || !t.closest) return;
+    if (t.closest(selecteurInteractif)) return;
+    // Ignorer la zone barre de défilement si le clic est sur une scrollbar
+    if (t.scrollHeight > t.clientHeight && e.offsetX >= t.clientWidth) return;
+    if (t.scrollWidth > t.clientWidth && e.offsetY >= t.clientHeight) return;
+    // Ignorer si déjà géré par pywebview-drag-region (winbar)
+    if (t.closest(".pywebview-drag-region")) return;
+    const bridge = api();
+    if (bridge && bridge.fenetre_deplacer) {
+      e.preventDefault();
+      bridge.fenetre_deplacer();
+    }
+  });
+}
+
+window.addEventListener("DOMContentLoaded", initDragEtResize);
 window.addEventListener("pywebviewready", initApp);
