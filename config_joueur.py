@@ -37,6 +37,11 @@ CONFIG_DEFAUT = {
     "github_repo": "NorXAengell42/LauncherGOT-Releases",
     "auto_update": True,
     "dernier_preset_solo": "",
+    "fenetre_x": None,
+    "fenetre_y": None,
+    "fenetre_largeur": 1180,
+    "fenetre_hauteur": 760,
+    "fenetre_maximisee": False,
 }
 
 

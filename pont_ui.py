@@ -71,7 +71,7 @@ from requete_a2s import interroger_info_a2s, interroger_joueurs_a2s
 from themes_got import options_themes
 from verification_maj import lire_etat_maj_en_cache, verifier_maj_mods
 
-VERSION_LAUNCHER = "v3.2.2-web"
+VERSION_LAUNCHER = "v3.2.3-web"
 INTERVALLE_SECOURS_SEC = 8.0
 
 
@@ -147,8 +147,32 @@ class ApiLauncherGOT:
         """Associe la fenêtre pywebview pour les notifications Python -> JS."""
         self._window = window
 
+    def sauvegarder_geometrie_fenetre(self):
+        """Enregistre la position, la taille et l'état maximisé de la fenêtre."""
+        fen = self._window
+        if fen is None:
+            return
+        try:
+            cfg = dict(self.config)
+            cfg["fenetre_maximisee"] = bool(self._fenetre_maximisee)
+            if not self._fenetre_maximisee:
+                w = int(fen.width)
+                h = int(fen.height)
+                x = int(fen.x)
+                y = int(fen.y)
+                if w >= 400 and h >= 300:
+                    cfg["fenetre_largeur"] = w
+                    cfg["fenetre_hauteur"] = h
+                    cfg["fenetre_x"] = x
+                    cfg["fenetre_y"] = y
+            self.config = cfg
+            sauvegarder_config_joueur(cfg)
+        except Exception:
+            pass
+
     def fermer(self):
-        """Arrête proprement les threads de fond et la connexion WebSocket."""
+        """Sauvegarde la géométrie et arrête proprement les threads de fond / WebSocket."""
+        self.sauvegarder_geometrie_fenetre()
         self._stop_event.set()
         if self.client_ws is not None:
             try:

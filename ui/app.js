@@ -497,7 +497,9 @@ function rendreModsServeur() {
   const cont = document.getElementById("srv-mods-list");
   const sum = document.getElementById("srv-mods-summary");
   if (!cont) return;
-  const mods = state.modsServeur || [];
+  const mods = [...(state.modsServeur || [])].sort((a, b) =>
+    String(a.nom || a.id || "").localeCompare(String(b.nom || b.id || ""), "fr", { sensitivity: "base" })
+  );
   if (!mods.length) {
     sum.textContent = "—";
     cont.innerHTML = `<div class="empty-msg">Aucun mod requis annoncé par le serveur.</div>`;

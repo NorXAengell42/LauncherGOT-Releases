@@ -167,32 +167,87 @@ def verifier_mise_a_jour(github_repo, version_actuelle, timeout=6.0):
     }
 
 
+def _preparer_env_propre():
+    """
+    Construit un environnement débarrassé des variables PyInstaller (_MEI*)
+    de l'instance courante afin que la nouvelle instance --onefile extraie
+    ses propres DLL sans référencer un ancien dossier _MEI supprimé.
+    """
+    env = dict(os.environ)
+    meipass = str(getattr(sys, "_MEIPASS", "") or "").strip()
+    meipass_norm = os.path.normcase(os.path.normpath(meipass)) if meipass else ""
+
+    for cle in ("_MEIPASS2", "PYINSTALLER_RESET_ENVIRONMENT"):
+        env.pop(cle, None)
+
+    for cle in ("TCL_LIBRARY", "TK_LIBRARY"):
+        val = str(env.get(cle) or "")
+        if val and ("_mei" in val.lower() or (meipass_norm and os.path.normcase(os.path.normpath(val)).startswith(meipass_norm))):
+            env.pop(cle, None)
+
+    path_brut = env.get("PATH") or ""
+    if path_brut:
+        segments = []
+        for seg in path_brut.split(os.pathsep):
+            seg_str = seg.strip()
+            if not seg_str:
+                continue
+            seg_norm = os.path.normcase(os.path.normpath(seg_str))
+            if "_mei" in seg_norm:
+                continue
+            if meipass_norm and seg_norm.startswith(meipass_norm):
+                continue
+            segments.append(seg_str)
+        env["PATH"] = os.pathsep.join(segments)
+
+    env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+    return env
+
+
 def _creer_script_relais_bat(pid_courant, chemin_nouveau, chemin_cible):
     """
     Génère un script .bat temporaire qui attend la fermeture du processus courant,
-    remplace l'exécutable par le nouveau binaire et relance le launcher.
+    remplace l'exécutable par le nouveau binaire (avec retries) et relance le
+    launcher dans un environnement PyInstaller propre.
     """
     fd, chemin_bat = tempfile.mkstemp(prefix="got_maj_", suffix=".bat")
     os.close(fd)
     contenu = (
         "@echo off\r\n"
+        "chcp 65001 >nul\r\n"
         "setlocal\r\n"
+        'set "LOG=%TEMP%\\got_maj.log"\r\n'
+        'set "_MEIPASS2="\r\n'
+        'set "PYINSTALLER_RESET_ENVIRONMENT=1"\r\n'
         f"set PID={int(pid_courant)}\r\n"
         "set COMPTEUR=0\r\n"
+        "set ESSAIS=0\r\n"
+        f'echo [%date% %time%] Debut MAJ PID=%PID% "{chemin_nouveau}" -^> "{chemin_cible}" >> "%LOG%"\r\n'
         ":ATTENTE\r\n"
         'tasklist /FI "PID eq %PID%" 2>nul | find "%PID%" >nul\r\n'
         "if not errorlevel 1 (\r\n"
         "  set /a COMPTEUR+=1\r\n"
         "  if %COMPTEUR% GEQ 30 goto REMPLACER\r\n"
-        "  timeout /t 1 /nobreak >nul\r\n"
+        "  ping -n 2 127.0.0.1 >nul\r\n"
         "  goto ATTENTE\r\n"
         ")\r\n"
         ":REMPLACER\r\n"
-        f'move /y "{chemin_nouveau}" "{chemin_cible}" >nul\r\n'
+        f'move /y "{chemin_nouveau}" "{chemin_cible}" >> "%LOG%" 2>&1\r\n'
+        "if not errorlevel 1 goto LANCER\r\n"
+        "set /a ESSAIS+=1\r\n"
+        "if %ESSAIS% GEQ 20 (\r\n"
+        '  echo [%date% %time%] ECHEC remplacement apres %ESSAIS% essais >> "%LOG%"\r\n'
+        "  goto FIN\r\n"
+        ")\r\n"
+        "ping -n 2 127.0.0.1 >nul\r\n"
+        "goto REMPLACER\r\n"
+        ":LANCER\r\n"
+        'echo [%date% %time%] Remplacement OK, relance de l\'exécutable >> "%LOG%"\r\n'
         f'if exist "{chemin_cible}" start "" "{chemin_cible}"\r\n'
+        ":FIN\r\n"
         'del "%~f0" >nul 2>&1\r\n'
     )
-    with open(chemin_bat, "w", encoding="ascii", errors="replace") as f:
+    with open(chemin_bat, "w", encoding="utf-8", errors="replace") as f:
         f.write(contenu)
     return chemin_bat
 
@@ -275,6 +330,8 @@ def telecharger_et_preparer_maj(info_maj, callback_progres=None):
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         subprocess.Popen(
             ["cmd", "/c", chemin_bat],
+            env=_preparer_env_propre(),
+            cwd=tempfile.gettempdir(),
             creationflags=flags,
             close_fds=True,
         )

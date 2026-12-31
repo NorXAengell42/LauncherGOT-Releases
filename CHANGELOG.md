@@ -4,6 +4,18 @@ Retrouvez ici, de façon claire et concise, l'évolution du **Launcher G.O.T**.
 
 ---
 
+## v3.2.3-web — 31 décembre 2026
+*Fiabilisation de l'auto-mise à jour (.exe) et sauvegarde de la fenêtre.*
+
+### Correctifs
+- **Auto-mise à jour sans erreur DLL (`_MEI*`)** : nettoyage de l'environnement PyInstaller (`_MEIPASS2`, entrées `_MEI` du `PATH` et `PYINSTALLER_RESET_ENVIRONMENT=1`) avant la relance du launcher, afin d'éviter la popup d'erreur DLL (`python313.dll`) lors du remplacement automatique.
+- **Remplacement fiabilisé** : boucle de réessai (`move /y`, jusqu'à 20 tentatives espacées via `ping` sans dépendance stdin) et journal `%TEMP%\got_maj.log` en cas de blocage.
+
+### Améliorations
+- **Mémorisation de la fenêtre** : sauvegarde et restauration automatiques de la position, de la taille et de l'état agrandi au redémarrage.
+
+---
+
 ## v3.2.2-web — 31 décembre 2026
 *Bandeau de mise à jour beaucoup plus visible et nettoyage du serveur local inactif.*
 
