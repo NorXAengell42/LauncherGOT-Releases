@@ -63,6 +63,8 @@ def construire_exe():
         "--hidden-import",
         "webview",
         "--hidden-import",
+        "websockets",
+        "--hidden-import",
         "pont_ui",
         "--hidden-import",
         "identite_appareil",

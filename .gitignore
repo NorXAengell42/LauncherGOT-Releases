@@ -16,4 +16,5 @@ LauncherGOT.new.exe
 appareil_local.json
 worker_statut/.wrangler/
 worker_statut/node_modules/
+.venv_build/
 *.log
