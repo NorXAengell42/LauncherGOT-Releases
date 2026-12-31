@@ -18,6 +18,53 @@ CHEMIN_PRESETS_MISSIONS = os.path.join(DOSSIER_LAUNCHER, "presets_missions.json"
 URL_WORKSHOP_BASE = "https://steamcommunity.com/sharedfiles/filedetails/?id="
 _MOTIF_CHAMP_CPP = re.compile(r'^\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*"([^"]*)"\s*;', re.MULTILINE)
 
+# Presets G.O.T par défaut (initialisés uniquement si presets_mods.json est absent)
+_IDS_NOYAU_COMMUN_ZEUS = [
+    "450814997",   # CBA_A3
+    "463939057",   # ace
+    "3791745181",  # TFAR (Standalone)
+    "333310405",   # Enhanced Movement
+    "2034363662",  # Enhanced Movement Rework
+    "2043707566",  # Limited Gun Movement
+    "2198339170",
+    "3862054196",
+    "2372036642",
+    "2791403093",
+    "3801718055",  # TLB - Interactions
+    "2993442344",
+    "2800081814",
+    "1638341685",
+    "2480263219",
+    "2467589125",
+    "2467590475",
+    "3407948300",
+    "2122147403",
+    "2021778690",
+    "3844340520",
+    "3834285439",
+    "3510959070",
+    "1858075458",
+    "1808238502",
+    "1858070328",
+    "1862208264",
+    "3812620045",  # HBQ Advanced Driving AI
+    "3496308284",  # AI Helicopter Decelerate No Climbing
+    "642912021",   # ZEC - Zeus and Eden Templates / Building Compositions
+    "1251859358",  # ZEI - Zeus and Eden Interiors
+    "1779063631",  # Zeus Enhanced
+    "3660920964",  # Zeus Enhanced Targeting (ZET)
+    "3857522587",  # XENO Ruche
+]
+_IDS_PACK_GM_EDEN = [
+    "623475643",   # 3den Enhanced
+    "3687041036",  # SplinePlacer
+]
+PRESETS_DEFAUT_GOT = {
+    "Noyau G.O.T (Zeus inclus)": list(_IDS_NOYAU_COMMUN_ZEUS),
+    "Pack GM / Édition (Eden)": list(_IDS_PACK_GM_EDEN),
+    "Noyau G.O.T + Pack GM (Eden)": list(_IDS_NOYAU_COMMUN_ZEUS) + list(_IDS_PACK_GM_EDEN),
+}
+
 
 def formater_taille_octets(octets):
     """Formate une taille en octets en chaîne lisible (Mo / Go / Ko)."""
@@ -135,18 +182,18 @@ def _normaliser_ids_mods(ids_mods):
 def charger_presets(chemin=CHEMIN_PRESETS_MODS):
     """
     Charge presets_mods.json et retourne un dictionnaire {nom_preset: [mod_id, ...]}.
-    Retourne {} si le fichier est absent ou invalide.
+    Initialise avec les presets G.O.T par défaut si le fichier est absent ou vide.
     """
     if not chemin or not os.path.isfile(chemin):
-        return {}
+        return {k: list(v) for k, v in PRESETS_DEFAUT_GOT.items()}
     try:
         with open(chemin, "r", encoding="utf-8") as f:
             brut = json.load(f)
     except Exception:
-        return {}
+        return {k: list(v) for k, v in PRESETS_DEFAUT_GOT.items()}
 
-    if not isinstance(brut, dict):
-        return {}
+    if not isinstance(brut, dict) or not brut:
+        return {k: list(v) for k, v in PRESETS_DEFAUT_GOT.items()}
 
     presets = {}
     for nom, ids in brut.items():

@@ -6,6 +6,7 @@ Réutilise l'intégralité des modules métier existants sans duplication.
 
 import base64
 import ctypes
+from ctypes import wintypes
 import json
 import mimetypes
 import os
@@ -76,7 +77,9 @@ from requete_a2s import interroger_info_a2s, interroger_joueurs_a2s
 from themes_got import options_themes
 from verification_maj import lire_etat_maj_en_cache, verifier_maj_mods
 
-VERSION_LAUNCHER = "v3.2.6-web"
+VERSION_LAUNCHER = "v3.2.7-web"
+LARGEUR_MIN_FENETRE = 940
+HAUTEUR_MIN_FENETRE = 600
 INTERVALLE_SECOURS_SEC = 8.0
 STATUTS_BLOQUANTS = ("MANQUANT", "ABONNE_EN_ATTENTE", "EN_TELECHARGEMENT", "MAJ_ATTENTE")
 STATUTS_EN_COURS = ("ABONNE_EN_ATTENTE", "EN_TELECHARGEMENT")
@@ -154,6 +157,8 @@ class ApiLauncherGOT:
         self._surveillant_ids = set()
         self._surveillant_debut = 0.0
         self._infos_ws_en_cours = set()
+        self._geste_fenetre_lock = threading.Lock()
+        self._geste_fenetre_actif = False
 
     def attacher_fenetre(self, window):
         """Associe la fenêtre pywebview pour les notifications Python -> JS."""
@@ -275,62 +280,158 @@ class ApiLauncherGOT:
         """Retourne le HWND natif Windows de la fenêtre pywebview."""
         if self._window is None or os.name != "nt":
             return 0
+        u32 = ctypes.windll.user32
         try:
             native = getattr(self._window, "native", None)
             if native is not None and hasattr(native, "Handle"):
-                return int(native.Handle.ToInt64())
+                hwnd = int(native.Handle.ToInt64())
+                if hwnd and u32.IsWindow(hwnd):
+                    return hwnd
         except Exception:
             pass
         try:
             titre = getattr(self._window, "title", "") or ""
             if titre:
-                return int(ctypes.windll.user32.FindWindowW(None, titre))
+                hwnd = int(u32.FindWindowW(None, titre))
+                if hwnd and u32.IsWindow(hwnd):
+                    return hwnd
         except Exception:
             pass
         return 0
 
+    def _echelle_dpi_hwnd(self, hwnd):
+        """Retourne le facteur d'échelle DPI de la fenêtre (1.0 par défaut)."""
+        try:
+            dpi = ctypes.windll.user32.GetDpiForWindow(hwnd)
+            if dpi and dpi >= 72:
+                return float(dpi) / 96.0
+        except Exception:
+            pass
+        return 1.0
+
     def fenetre_deplacer(self):
-        """Lance un déplacement natif Windows (zones neutres hors barre de titre)."""
+        """Déplacement natif fiable via GetCursorPos + SetWindowPos (compatible frameless/WebView2)."""
         if os.name != "nt" or self._fenetre_maximisee:
             return False
         hwnd = self._obtenir_hwnd()
         if not hwnd:
             return False
-        try:
-            u32 = ctypes.windll.user32
-            u32.ReleaseCapture()
-            u32.SendMessageW(hwnd, 0x00A1, 2, 0)  # WM_NCLBUTTONDOWN, HTCAPTION
-            return True
-        except Exception:
+        with self._geste_fenetre_lock:
+            if self._geste_fenetre_actif:
+                return False
+            self._geste_fenetre_actif = True
+
+        u32 = ctypes.windll.user32
+        pt0 = wintypes.POINT()
+        rect0 = wintypes.RECT()
+        if not u32.GetCursorPos(ctypes.byref(pt0)) or not u32.GetWindowRect(hwnd, ctypes.byref(rect0)):
+            with self._geste_fenetre_lock:
+                self._geste_fenetre_actif = False
             return False
 
+        def _boucle():
+            SWP_NOSIZE = 0x0001
+            SWP_NOZORDER = 0x0004
+            SWP_NOACTIVATE = 0x0010
+            dernier = (pt0.x, pt0.y)
+            pt = wintypes.POINT()
+            try:
+                while (u32.GetAsyncKeyState(0x01) & 0x8000) and not self._stop_event.is_set():
+                    if not u32.GetCursorPos(ctypes.byref(pt)):
+                        break
+                    cur = (pt.x, pt.y)
+                    if cur != dernier:
+                        dx = cur[0] - pt0.x
+                        dy = cur[1] - pt0.y
+                        u32.SetWindowPos(
+                            hwnd,
+                            0,
+                            rect0.left + dx,
+                            rect0.top + dy,
+                            0,
+                            0,
+                            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+                        )
+                        dernier = cur
+                    time.sleep(0.006)
+            finally:
+                with self._geste_fenetre_lock:
+                    self._geste_fenetre_actif = False
+
+        threading.Thread(target=_boucle, daemon=True).start()
+        return True
+
     def fenetre_redimensionner(self, bord):
-        """Lance un redimensionnement natif Windows depuis un bord ou coin (frameless)."""
+        """Redimensionnement fiable via GetCursorPos + SetWindowPos (contourne FormBorderStyle.None)."""
         if os.name != "nt" or self._fenetre_maximisee:
             return False
-        codes = {
-            "w": 1,   # WMSZ_LEFT
-            "e": 2,   # WMSZ_RIGHT
-            "n": 3,   # WMSZ_TOP
-            "nw": 4,  # WMSZ_TOPLEFT
-            "ne": 5,  # WMSZ_TOPRIGHT
-            "s": 6,   # WMSZ_BOTTOM
-            "sw": 7,  # WMSZ_BOTTOMLEFT
-            "se": 8,  # WMSZ_BOTTOMRIGHT
-        }
-        code = codes.get(str(bord or "").lower())
-        if not code:
+        bord_norm = str(bord or "").lower()
+        if bord_norm not in ("n", "s", "e", "w", "nw", "ne", "sw", "se"):
             return False
         hwnd = self._obtenir_hwnd()
         if not hwnd:
             return False
-        try:
-            u32 = ctypes.windll.user32
-            u32.ReleaseCapture()
-            u32.SendMessageW(hwnd, 0x0112, 0xF000 + code, 0)  # WM_SYSCOMMAND, SC_SIZE | code
-            return True
-        except Exception:
+        with self._geste_fenetre_lock:
+            if self._geste_fenetre_actif:
+                return False
+            self._geste_fenetre_actif = True
+
+        u32 = ctypes.windll.user32
+        pt0 = wintypes.POINT()
+        rect0 = wintypes.RECT()
+        if not u32.GetCursorPos(ctypes.byref(pt0)) or not u32.GetWindowRect(hwnd, ctypes.byref(rect0)):
+            with self._geste_fenetre_lock:
+                self._geste_fenetre_actif = False
             return False
+
+        echelle = self._echelle_dpi_hwnd(hwnd)
+        min_w = int(round(LARGEUR_MIN_FENETRE * echelle))
+        min_h = int(round(HAUTEUR_MIN_FENETRE * echelle))
+
+        def _boucle():
+            SWP_NOZORDER = 0x0004
+            SWP_NOACTIVATE = 0x0010
+            dernier = (pt0.x, pt0.y)
+            pt = wintypes.POINT()
+            try:
+                while (u32.GetAsyncKeyState(0x01) & 0x8000) and not self._stop_event.is_set():
+                    if not u32.GetCursorPos(ctypes.byref(pt)):
+                        break
+                    cur = (pt.x, pt.y)
+                    if cur != dernier:
+                        dx = cur[0] - pt0.x
+                        dy = cur[1] - pt0.y
+                        gauche = rect0.left
+                        haut = rect0.top
+                        droite = rect0.right
+                        bas = rect0.bottom
+
+                        if "w" in bord_norm:
+                            gauche = min(rect0.left + dx, droite - min_w)
+                        if "e" in bord_norm:
+                            droite = max(rect0.right + dx, gauche + min_w)
+                        if "n" in bord_norm:
+                            haut = min(rect0.top + dy, bas - min_h)
+                        if "s" in bord_norm:
+                            bas = max(rect0.bottom + dy, haut + min_h)
+
+                        u32.SetWindowPos(
+                            hwnd,
+                            0,
+                            gauche,
+                            haut,
+                            droite - gauche,
+                            bas - haut,
+                            SWP_NOZORDER | SWP_NOACTIVATE,
+                        )
+                        dernier = cur
+                    time.sleep(0.006)
+            finally:
+                with self._geste_fenetre_lock:
+                    self._geste_fenetre_actif = False
+
+        threading.Thread(target=_boucle, daemon=True).start()
+        return True
 
     def fenetre_fermer(self):
         self.fermer()

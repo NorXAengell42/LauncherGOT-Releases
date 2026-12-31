@@ -941,6 +941,31 @@ function chargerPresetSelectionne(silencieux = false) {
   }
 }
 
+function ajouterPresetSelectionne() {
+  const sel = document.getElementById("preset-select");
+  if (!sel || !sel.value) {
+    showToast("Choisis d’abord un preset à ajouter.", "");
+    return;
+  }
+  let ids = [];
+  if (state.typePreset === "perso") {
+    ids = state.presetsPerso[sel.value] || [];
+  } else {
+    const trouve = (state.presetsMissions || []).find((p) => p.nom === sel.value);
+    ids = trouve ? trouve.mods || [] : [];
+  }
+  let ajoutes = 0;
+  ids.forEach((id) => {
+    if (state.modsById[id] && !state.checkedIds.has(id)) {
+      state.checkedIds.add(id);
+      ajoutes += 1;
+    }
+  });
+  rendreListeMods();
+  majResumeMods();
+  showToast(`« ${sel.value} » fusionné (+${ajoutes} mod(s)).`, "ok");
+}
+
 function ouvrirModalPreset() {
   const sel = document.getElementById("preset-select");
   const input = document.getElementById("modal-preset-nom");
@@ -1336,7 +1361,7 @@ function initDragEtResize() {
     "a",
     ".nav-item",
     ".mod-row",
-    ".guide-item",
+    ".guide-row",
     ".seg-btn",
     ".win-btn",
     ".srv-pill",
@@ -1355,8 +1380,6 @@ function initDragEtResize() {
     // Ignorer la zone barre de défilement si le clic est sur une scrollbar
     if (t.scrollHeight > t.clientHeight && e.offsetX >= t.clientWidth) return;
     if (t.scrollWidth > t.clientWidth && e.offsetY >= t.clientHeight) return;
-    // Ignorer si déjà géré par pywebview-drag-region (winbar)
-    if (t.closest(".pywebview-drag-region")) return;
     const bridge = api();
     if (bridge && bridge.fenetre_deplacer) {
       e.preventDefault();

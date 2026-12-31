@@ -4,6 +4,19 @@ Retrouvez ici, de façon claire et concise, l'évolution du **Launcher G.O.T**.
 
 ---
 
+## v3.2.7-web — 31 décembre 2026
+*Correctif réel du déplacement/redimensionnement sans bordure et presets G.O.T intégrés (Zeus inclus dans le noyau).*
+
+### Correctifs
+- **Déplacement & redimensionnement de la fenêtre réellement fonctionnels** : remplacement des messages Windows bloqués sur le thread secondaire / ignorés par `FormBorderStyle.None` par un suivi curseur natif `GetCursorPos` + `SetWindowPos` (bords, coins et zones neutres de toute l'interface, compatible WebView2 et DPI).
+- **Zones interactives** : mise à jour de l'exclusion pour `.guide-row` et suppression du conflit avec `pywebview-drag-region`.
+
+### Améliorations
+- **Presets G.O.T intégrés dans « Mods & Presets »** : ajout par défaut de **Noyau G.O.T (Zeus inclus)** (34 mods, incluant *Zeus Enhanced*, *ZET*, *ZEC* et *ZEI*), **Pack GM / Édition (Eden)** (2 mods : *3den Enhanced* et *SplinePlacer*) et **Noyau G.O.T + Pack GM (Eden)** (36 mods).
+- **Fusion rapide de presets** : nouveau bouton **+ Ajouter** pour combiner un preset (ex. *Pack GM*) par-dessus la sélection actuelle.
+
+---
+
 ## v3.2.6-web — 31 décembre 2026
 *Détection des mods déjà abonnés/en téléchargement, cache des infos Workshop et liste directe par ligne.*
 

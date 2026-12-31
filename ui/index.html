@@ -9,7 +9,7 @@
 <body class="theme-acier">
   <div class="app-shell">
     <!-- Barre de titre intégrée (mode frameless) -->
-    <header class="winbar pywebview-drag-region">
+    <header class="winbar">
       <div class="winbar-left">
         <span class="winbar-mark"></span>
         <span class="winbar-title">G.O.T · LAUNCHER ARMA 3</span>
@@ -37,7 +37,7 @@
           <div class="brand-badge"><div class="brand-badge-inner">GOT</div></div>
           <div class="brand-txt">
             <strong>Launcher</strong>
-            <span><span id="app-version">v3.2.6-web</span> · Arma 3</span>
+            <span><span id="app-version">v3.2.7-web</span> · Arma 3</span>
           </div>
         </div>
 
@@ -147,6 +147,7 @@
             <select class="select-box" id="preset-select" onchange="chargerPresetSelectionne()">
               <option value="">— Choisir un preset —</option>
             </select>
+            <button class="btn-flat" id="btn-preset-add" onclick="ajouterPresetSelectionne()" title="Ajouter les mods du preset sélectionné à votre sélection actuelle">+ Ajouter</button>
             <button class="btn-flat" id="btn-preset-save" onclick="ouvrirModalPreset()" title="Enregistrer la sélection actuelle dans un preset personnel">Enregistrer</button>
             <button class="btn-flat danger" id="btn-preset-del" onclick="supprimerPresetSelectionne()" title="Supprimer le preset sélectionné">Suppr.</button>
             <input class="input-box" id="mod-search" type="text" placeholder="Filtrer par nom ou ID Workshop…" oninput="filtrerMods()">
