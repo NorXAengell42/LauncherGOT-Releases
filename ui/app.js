@@ -18,6 +18,7 @@ const state = {
   serveurSelectionneId: "",
   modsServeur: [],
   nbManquants: 0,
+  nbEnCours: 0,
   nbMajServeur: 0,
   joueursServeur: [],
   pingMs: null,
@@ -344,6 +345,7 @@ window.__got_on_serveur = function (payload) {
   state.serveurSelectionneId = payload.serveur_selectionne_id || "";
   state.modsServeur = payload.mods || [];
   state.nbManquants = Number(payload.nb_manquants || 0);
+  state.nbEnCours = Number(payload.nb_en_cours || 0);
   state.nbMajServeur = Number(payload.nb_maj || 0);
   state.joueursServeur = payload.joueurs || [];
   state.pingMs = typeof payload.ping_ms === "number" ? payload.ping_ms : null;
@@ -549,6 +551,53 @@ window.__got_on_launch_done = function (res) {
 
 /* ==================== ONGLET SERVEURS ==================== */
 
+window.__got_on_workshop_infos = function (infos) {
+  if (!infos || typeof infos !== "object") return;
+  let majSrv = false;
+  for (const m of state.modsServeur || []) {
+    const info = infos[String(m.id || "")];
+    if (!info) continue;
+    const nomActuel = String(m.nom || "").trim();
+    if ((!nomActuel || nomActuel === `Mod ${m.id}`) && info.nom) {
+      m.nom = info.nom;
+      majSrv = true;
+    }
+    if (info.taille_texte) { m.taille_texte = info.taille_texte; majSrv = true; }
+    if (info.image_url) { m.image_url = info.image_url; majSrv = true; }
+    if (info.description_courte) { m.description_courte = info.description_courte; majSrv = true; }
+  }
+  if (majSrv) rendreModsServeur();
+  if (state.guideMods && state.guideMods.ouvert && state.guideMods.items.length) {
+    let majGuide = false;
+    for (const it of state.guideMods.items) {
+      const info = infos[String(it.id || "")];
+      if (!info) continue;
+      if ((!it.nom || it.nom === `Mod ${it.id}`) && info.nom) { it.nom = info.nom; majGuide = true; }
+      if (info.taille_texte) { it.taille_texte = info.taille_texte; majGuide = true; }
+      if (info.image_url) { it.image_url = info.image_url; majGuide = true; }
+      if (info.description_courte) { it.description_courte = info.description_courte; majGuide = true; }
+    }
+    if (majGuide) rendreModalModsManquants();
+  }
+};
+
+function libelleStatutMod(statut) {
+  switch (statut) {
+    case "EN_TELECHARGEMENT":
+      return { texte: "Téléchargement…", cls: "badge-info" };
+    case "ABONNE_EN_ATTENTE":
+      return { texte: "Abonné · en attente", cls: "badge-info" };
+    case "MAJ_ATTENTE":
+      return { texte: "MàJ attente", cls: "badge-maj" };
+    case "MANQUANT":
+      return { texte: "Non abonné", cls: "badge-err" };
+    case "INFO_LOCAL":
+      return { texte: "Local DEV", cls: "badge-dim" };
+    default:
+      return { texte: "OK", cls: "badge-ok" };
+  }
+}
+
 function rendreModsServeur() {
   const cont = document.getElementById("srv-mods-list");
   const sum = document.getElementById("srv-mods-summary");
@@ -556,8 +605,10 @@ function rendreModsServeur() {
   const priorite = (st) => {
     if (st === "MANQUANT") return 0;
     if (st === "MAJ_ATTENTE") return 1;
-    if (st === "OK") return 2;
-    return 3;
+    if (st === "ABONNE_EN_ATTENTE") return 2;
+    if (st === "EN_TELECHARGEMENT") return 3;
+    if (st === "OK") return 4;
+    return 5;
   };
   const mods = [...(state.modsServeur || [])].sort((a, b) => {
     const diff = priorite(a.statut) - priorite(b.statut);
@@ -571,25 +622,33 @@ function rendreModsServeur() {
   }
   const ok = mods.filter((m) => m.statut === "OK").length;
   const manquants = mods.filter((m) => m.statut === "MANQUANT").length;
+  const enCours = mods.filter((m) => m.statut === "EN_TELECHARGEMENT" || m.statut === "ABONNE_EN_ATTENTE").length;
   const maj = mods.filter((m) => m.statut === "MAJ_ATTENTE").length;
-  sum.textContent = `${ok}/${mods.length} OK` + (manquants ? ` · ${manquants} manquant(s)` : "") + (maj ? ` · ${maj} MàJ` : "");
+  sum.textContent =
+    `${ok}/${mods.length} OK` +
+    (manquants ? ` · ${manquants} non abonné(s)` : "") +
+    (enCours ? ` · ${enCours} en cours` : "") +
+    (maj ? ` · ${maj} MàJ` : "");
 
   cont.innerHTML = mods
     .map((m) => {
-      let badge = `<span class="badge badge-ok">OK</span>`;
-      if (m.statut === "MANQUANT") badge = `<span class="badge badge-err">Manquant</span>`;
-      else if (m.statut === "MAJ_ATTENTE") badge = `<span class="badge badge-maj">MàJ attente</span>`;
-      else if (m.statut === "INFO_LOCAL") badge = `<span class="badge badge-dim">Local DEV</span>`;
-
+      const info = libelleStatutMod(m.statut);
+      const badge = `<span class="badge ${info.cls}">${info.texte}</span>`;
+      const estBloquant =
+        m.statut === "MANQUANT" ||
+        m.statut === "MAJ_ATTENTE" ||
+        m.statut === "ABONNE_EN_ATTENTE" ||
+        m.statut === "EN_TELECHARGEMENT";
       const actionBtn =
-        (m.statut === "MANQUANT" || m.statut === "MAJ_ATTENTE") && /^\d+$/.test(String(m.id))
+        estBloquant && /^\d+$/.test(String(m.id))
           ? `<button class="btn-flat" onclick="ouvrirModSteam('${esc(m.id)}')">Steam</button>`
           : "";
+      const meta = [m.id !== "LOCAL" ? m.id : "", m.taille_texte || ""].filter(Boolean).join(" · ");
       return `
         <div class="stat-row">
           <div style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
             <strong>${esc(m.nom)}</strong>
-            <span style="margin-left:6px;font-size:10.5px;">${esc(m.id !== "LOCAL" ? m.id : "")}</span>
+            <span style="margin-left:6px;font-size:10.5px;">${esc(meta)}</span>
           </div>
           <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
             ${badge}
@@ -647,9 +706,16 @@ function majBoutonRejoindre() {
     return;
   }
   if (state.nbManquants > 0) {
+    const total = state.nbManquants + state.nbEnCours;
     btn.disabled = false;
     btn.className = "btn-play warn";
-    btn.textContent = `MODS MANQUANTS (${state.nbManquants})`;
+    btn.textContent = `MODS MANQUANTS (${total})`;
+    return;
+  }
+  if (state.nbEnCours > 0) {
+    btn.disabled = false;
+    btn.className = "btn-play warn";
+    btn.textContent = `TÉLÉCHARGEMENT (${state.nbEnCours})`;
     return;
   }
   if (state.nbMajServeur > 0) {
@@ -673,7 +739,7 @@ async function rafraichirServeur() {
 async function actionPrincipale() {
   const bridge = api();
   if (!bridge || state.busyLaunch) return;
-  if (state.nbManquants > 0 || state.nbMajServeur > 0) {
+  if (state.nbManquants > 0 || state.nbEnCours > 0 || state.nbMajServeur > 0) {
     setStatus("Vérification des mods locaux…", "warn");
     const res = await bridge.forcer_maj_mods_manquants();
     if (res && res.deja_prets) {
@@ -701,13 +767,14 @@ function ouvrirModalModsManquants(items) {
       id: String(it.id || ""),
       nom: String(it.nom || `Mod ${it.id || ""}`),
       statut: String(it.statut || "MANQUANT"),
-      pret: Boolean(state.modsById[String(it.id || "")]),
+      detail: String(it.detail || ""),
+      taille_texte: String(it.taille_texte || ""),
+      image_url: String(it.image_url || ""),
+      description_courte: String(it.description_courte || ""),
+      pret: false,
     })),
-    index: 0,
     ouvert: true,
   };
-  const premierManquant = state.guideMods.items.findIndex((it) => !it.pret);
-  if (premierManquant >= 0) state.guideMods.index = premierManquant;
   rendreModalModsManquants();
   const modal = document.getElementById("modal-mods-manquants");
   if (modal) modal.classList.add("show");
@@ -727,6 +794,10 @@ function synchroniserGuideModsManquants() {
     if (modSrv) {
       it.pret = modSrv.statut === "OK";
       if (!it.pret) it.statut = modSrv.statut;
+      if (modSrv.nom && (!it.nom || it.nom === `Mod ${it.id}`)) it.nom = modSrv.nom;
+      if (modSrv.taille_texte) it.taille_texte = modSrv.taille_texte;
+      if (modSrv.image_url) it.image_url = modSrv.image_url;
+      if (modSrv.description_courte) it.description_courte = modSrv.description_courte;
     } else if (state.modsById[it.id] && it.statut === "MANQUANT") {
       it.pret = true;
     }
@@ -737,19 +808,13 @@ function synchroniserGuideModsManquants() {
     showToast("Tous les mods requis sont maintenant téléchargés et prêts.", "ok");
     return;
   }
-  if (state.guideMods.items[state.guideMods.index]?.pret) {
-    const suivant = state.guideMods.items.findIndex((it) => !it.pret);
-    if (suivant >= 0) state.guideMods.index = suivant;
-  }
   rendreModalModsManquants();
 }
 
 function rendreModalModsManquants() {
-  const { items, index } = state.guideMods;
+  const { items } = state.guideMods;
   if (!items.length) return;
-  const restants = items
-    .map((it, origIdx) => ({ it, origIdx }))
-    .filter(({ it }) => !it.pret);
+  const restants = items.filter((it) => !it.pret);
   const nbPrets = items.length - restants.length;
 
   if (!restants.length) {
@@ -757,97 +822,61 @@ function rendreModalModsManquants() {
     return;
   }
 
-  let curIdx = Math.max(0, Math.min(index, items.length - 1));
-  if (items[curIdx] && items[curIdx].pret) {
-    curIdx = restants[0].origIdx;
-    state.guideMods.index = curIdx;
-  }
-  const cur = items[curIdx];
-  const posRestant = Math.max(0, restants.findIndex((r) => r.origIdx === curIdx));
-
   const title = document.getElementById("guide-mods-title");
   if (title) {
     title.textContent =
       restants.length === 1
         ? "Mod à récupérer (1 restant)"
-        : `Mods à récupérer (${posRestant + 1} / ${restants.length} restants)`;
+        : `Mods à récupérer (${restants.length} restants)`;
   }
   const counter = document.getElementById("guide-mods-counter");
   if (counter) counter.textContent = `${nbPrets} prêt(s) / ${items.length}`;
   const prog = document.getElementById("guide-mods-progress");
   if (prog) prog.style.width = `${Math.round((nbPrets / items.length) * 100)}%`;
 
-  const nomEl = document.getElementById("guide-mod-nom");
-  if (nomEl) nomEl.textContent = cur.nom;
-  const idEl = document.getElementById("guide-mod-id");
-  if (idEl) idEl.textContent = `ID Workshop : ${cur.id}`;
-
-  const badge = document.getElementById("guide-mod-badge");
-  if (badge) {
-    if (cur.statut === "MAJ_ATTENTE") {
-      badge.className = "badge badge-warn";
-      badge.textContent = "MÀJ REQUISE";
-    } else {
-      badge.className = "badge badge-warn";
-      badge.textContent = "MANQUANT";
-    }
-  }
-
-  const consigne = document.getElementById("guide-mod-consigne");
-  if (consigne) {
-    consigne.innerHTML =
-      cur.statut === "MAJ_ATTENTE"
-        ? "Clique sur <strong>Ouvrir dans Steam</strong> pour vérifier la mise à jour, puis passe au suivant."
-        : "Clique sur <strong>Ouvrir dans Steam</strong>, clique sur <strong>S’abonner</strong> dans le Workshop, puis passe au suivant.";
-  }
-
-  const btnSuivant = document.getElementById("guide-btn-suivant");
-  if (btnSuivant) btnSuivant.style.display = restants.length > 1 ? "" : "none";
-
   const list = document.getElementById("guide-mods-list");
   if (list) {
     list.innerHTML = restants
-      .map(({ it, origIdx }) => {
-        const cls = "guide-item" + (origIdx === curIdx ? " active" : "");
-        const tag = it.statut === "MAJ_ATTENTE" ? "MÀJ" : "À AJOUTER";
-        return `<div class="${cls}" onclick="guideSelectionnerIndex(${origIdx})">
-          <div class="guide-item-left">
-            <span class="guide-dot"></span>
-            <span class="guide-item-name">${esc(it.nom)}</span>
+      .map((it) => {
+        const info = libelleStatutMod(it.statut);
+        const thumb = it.image_url
+          ? `<img class="guide-row-thumb" src="${esc(it.image_url)}" alt="" loading="lazy" onerror="this.style.display='none'">`
+          : `<div class="guide-row-thumb placeholder">WS</div>`;
+        const meta = [`ID ${it.id}`, it.taille_texte || ""].filter(Boolean).join(" · ");
+        const desc = it.description_courte
+          ? `<div class="guide-row-desc">${esc(it.description_courte)}</div>`
+          : "";
+        const btnTxt =
+          it.statut === "EN_TELECHARGEMENT" || it.statut === "ABONNE_EN_ATTENTE"
+            ? "Voir sur Steam"
+            : it.statut === "MAJ_ATTENTE"
+              ? "Mettre à jour"
+              : "S’abonner";
+        return `<div class="guide-row ${esc(it.statut.toLowerCase())}" onclick="guideOuvrirMod('${esc(it.id)}')">
+          ${thumb}
+          <div class="guide-row-body">
+            <div class="guide-row-top">
+              <strong class="guide-row-name">${esc(it.nom)}</strong>
+              <span class="badge ${info.cls}">${info.texte}</span>
+            </div>
+            <div class="guide-row-meta">${esc(meta)}</div>
+            ${desc}
           </div>
-          <span style="font-size:10px;color:var(--text-dim);flex-shrink:0;">${tag}</span>
+          <div class="guide-row-action">
+            <span class="btn-flat primary">${btnTxt}</span>
+          </div>
         </div>`;
       })
       .join("");
   }
 }
 
-function guideSelectionnerIndex(i) {
-  if (!state.guideMods || !state.guideMods.items.length) return;
-  state.guideMods.index = Math.max(0, Math.min(Number(i) || 0, state.guideMods.items.length - 1));
-  rendreModalModsManquants();
-}
-
-async function guideOuvrirModCourant() {
-  const it = state.guideMods.items[state.guideMods.index];
-  if (!it) return;
-  await ouvrirModSteam(it.id);
-  setStatus(`Fiche Steam ouverte : ${it.nom}`, "warn");
-}
-
-function guidePasserAuSuivant() {
-  const { items, index } = state.guideMods;
-  if (items.length <= 1) return;
-  for (let off = 1; off <= items.length; off++) {
-    const ni = (index + off) % items.length;
-    if (!items[ni].pret) {
-      state.guideMods.index = ni;
-      rendreModalModsManquants();
-      return;
-    }
-  }
-  state.guideMods.index = (index + 1) % items.length;
-  rendreModalModsManquants();
+async function guideOuvrirMod(id) {
+  const propre = String(id || "").trim();
+  if (!propre) return;
+  const it = (state.guideMods.items || []).find((x) => x.id === propre);
+  await ouvrirModSteam(propre);
+  setStatus(`Fiche Steam ouverte : ${it ? it.nom : propre}`, "warn");
 }
 
 async function ouvrirTelechargementsSteam() {

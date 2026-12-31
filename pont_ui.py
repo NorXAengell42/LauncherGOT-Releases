@@ -43,6 +43,10 @@ from identite_appareil import (
     recuperer_connexion_serveur,
     verifier_statut_activation,
 )
+from infos_workshop_cache import (
+    lire_infos_cache_mods,
+    recuperer_infos_batch_mods,
+)
 from jonctions_workshop import synchroniser_jonctions_workshop
 from lanceur_arma import (
     lancer_arma3,
@@ -72,8 +76,10 @@ from requete_a2s import interroger_info_a2s, interroger_joueurs_a2s
 from themes_got import options_themes
 from verification_maj import lire_etat_maj_en_cache, verifier_maj_mods
 
-VERSION_LAUNCHER = "v3.2.5-web"
+VERSION_LAUNCHER = "v3.2.6-web"
 INTERVALLE_SECOURS_SEC = 8.0
+STATUTS_BLOQUANTS = ("MANQUANT", "ABONNE_EN_ATTENTE", "EN_TELECHARGEMENT", "MAJ_ATTENTE")
+STATUTS_EN_COURS = ("ABONNE_EN_ATTENTE", "EN_TELECHARGEMENT")
 
 
 def _chemin_ressource_interne(nom_relatif):
@@ -147,6 +153,7 @@ class ApiLauncherGOT:
         self._surveillant_actif = False
         self._surveillant_ids = set()
         self._surveillant_debut = 0.0
+        self._infos_ws_en_cours = set()
 
     def attacher_fenetre(self, window):
         """Associe la fenêtre pywebview pour les notifications Python -> JS."""
@@ -575,15 +582,25 @@ class ApiLauncherGOT:
                 if self.profil_serveur
                 else []
             )
+            self._enrichir_mods_avec_cache(mods)
             self.resultats_mods_serveur = mods
             resumes = [self._resume_serveur(s) for s in liste]
             sid_actif = self.serveur_selectionne_id
 
         en_ligne = bool(statut_actif and statut_actif.get("en_ligne"))
         nb_manquants = sum(1 for m in mods if m["statut"] == "MANQUANT")
+        nb_en_cours = sum(1 for m in mods if m["statut"] in STATUTS_EN_COURS)
         nb_maj = sum(1 for m in mods if m["statut"] == "MAJ_ATTENTE")
-        mods_bloquants = (nb_manquants + nb_maj) > 0
+        mods_bloquants = (nb_manquants + nb_en_cours + nb_maj) > 0
         pret = en_ligne and not mods_bloquants and bool(self.arma3_exe)
+
+        ids_en_cours = [
+            str(m["id"])
+            for m in mods
+            if m["statut"] in STATUTS_EN_COURS and str(m.get("id", "")).isdigit()
+        ]
+        if ids_en_cours:
+            self._demarrer_surveillant_mods(ids_en_cours)
 
         self._premier_statut_recu = True
         self.serveur_etait_pret = pret
@@ -608,6 +625,7 @@ class ApiLauncherGOT:
             "erreur": erreur,
             "mods": mods,
             "nb_manquants": nb_manquants,
+            "nb_en_cours": nb_en_cours,
             "nb_maj": nb_maj,
             "joueurs": joueurs,
             "ping_ms": ping_ms,
@@ -616,6 +634,62 @@ class ApiLauncherGOT:
             "prochaine_mission": self._recuperer_resume_mission(),
         }
         self._executer_js("__got_on_serveur", payload)
+
+    def _enrichir_mods_avec_cache(self, mods):
+        """Enrichit les mods avec le cache local et lance au besoin un batch Workshop."""
+        ids_ws = [str(m.get("id", "")) for m in mods if str(m.get("id", "")).isdigit()]
+        if not ids_ws:
+            return
+        cache = lire_infos_cache_mods(ids_ws)
+        a_recuperer = []
+        for m in mods:
+            mid = str(m.get("id", ""))
+            if not mid.isdigit():
+                continue
+            info = cache.get(mid)
+            if info:
+                nom_actuel = str(m.get("nom") or "").strip()
+                if (not nom_actuel or nom_actuel == f"Mod {mid}") and info.get("nom"):
+                    m["nom"] = info["nom"]
+                if info.get("taille_texte"):
+                    m["taille_texte"] = info["taille_texte"]
+                if info.get("image_url"):
+                    m["image_url"] = info["image_url"]
+                if info.get("description_courte"):
+                    m["description_courte"] = info["description_courte"]
+            elif m.get("statut") in STATUTS_BLOQUANTS:
+                a_recuperer.append(mid)
+
+        manquants_fetch = [mid for mid in a_recuperer if mid not in self._infos_ws_en_cours]
+        if manquants_fetch:
+            self._infos_ws_en_cours.update(manquants_fetch)
+            threading.Thread(
+                target=self._tache_recuperer_infos_batch,
+                args=(manquants_fetch,),
+                daemon=True,
+            ).start()
+
+    def _tache_recuperer_infos_batch(self, ids_cibles):
+        try:
+            infos = recuperer_infos_batch_mods(ids_cibles)
+            if infos:
+                with self._verrou:
+                    for m in self.resultats_mods_serveur:
+                        mid = str(m.get("id", ""))
+                        if mid in infos:
+                            info = infos[mid]
+                            nom_actuel = str(m.get("nom") or "").strip()
+                            if (not nom_actuel or nom_actuel == f"Mod {mid}") and info.get("nom"):
+                                m["nom"] = info["nom"]
+                            if info.get("taille_texte"):
+                                m["taille_texte"] = info["taille_texte"]
+                            if info.get("image_url"):
+                                m["image_url"] = info["image_url"]
+                            if info.get("description_courte"):
+                                m["description_courte"] = info["description_courte"]
+                self._executer_js("__got_on_workshop_infos", infos)
+        finally:
+            self._infos_ws_en_cours.difference_update(ids_cibles)
 
     def _recuperer_resume_mission(self):
         """Récupère le résumé public de la prochaine mission MilSim et compare les mods locaux."""
@@ -705,6 +779,10 @@ class ApiLauncherGOT:
         with self._surveillant_lock:
             ids_init = set(self._surveillant_ids)
         derniere_sig_dossiers = self._signature_dossiers_surveilles(ids_init)
+        with self._verrou:
+            derniers_statuts = {
+                str(m.get("id")): m.get("statut") for m in self.resultats_mods_serveur
+            }
         duree_max_sec = 1800.0
 
         try:
@@ -725,7 +803,6 @@ class ApiLauncherGOT:
                 derniere_sig_acf = sig_acf
                 derniere_sig_dossiers = sig_dossiers
 
-                anciens_ids = set(self.mods_par_id.keys())
                 mods_locaux = self._scanner_mods_locaux()
                 nouveaux_par_id = {m["id"]: m for m in mods_locaux}
 
@@ -736,7 +813,14 @@ class ApiLauncherGOT:
                     if profil
                     else []
                 )
+                self._enrichir_mods_avec_cache(mods_res)
                 statuts_par_id = {str(m.get("id")): m.get("statut") for m in mods_res}
+
+                transition = any(
+                    statuts_par_id.get(mid) != derniers_statuts.get(mid)
+                    for mid in ids_cibles
+                )
+                derniers_statuts = statuts_par_id
 
                 prets = set()
                 noms_prets = []
@@ -763,6 +847,11 @@ class ApiLauncherGOT:
                         mods_locaux,
                         noms_prets,
                     )
+                elif transition:
+                    with self._verrou:
+                        if profil:
+                            self.resultats_mods_serveur = mods_res
+                    self._appliquer_selection_serveur(erreur="", interroger_a2s=False)
                 elif set(nouveaux_par_id.keys()) != anciens_ids:
                     self._appliquer_selection_serveur(erreur="", interroger_a2s=False)
                     self._executer_js("__got_on_mods_local_updated", mods_locaux, [])
@@ -906,6 +995,7 @@ class ApiLauncherGOT:
         if profil:
             self.dossier_workshop, self.chemin_acf = trouver_workshop_arma3(self.bibliotheques)
             mods_res = verifier_mods_profil(profil, self.dossier_workshop, self.chemin_acf)
+            self._enrichir_mods_avec_cache(mods_res)
             with self._verrou:
                 self.resultats_mods_serveur = mods_res
 
@@ -913,12 +1003,20 @@ class ApiLauncherGOT:
         for m in mods_res:
             statut = m.get("statut")
             mid = str(m.get("id", ""))
-            if statut in ("MANQUANT", "MAJ_ATTENTE") and mid.isdigit():
+            if statut in STATUTS_BLOQUANTS and mid.isdigit():
                 nom = str(m.get("nom") or "").strip()
                 if not nom:
                     with self._verrou:
                         nom = str((self.mods_par_id.get(mid) or {}).get("nom") or f"Mod {mid}")
-                items.append({"id": mid, "nom": nom, "statut": statut})
+                items.append({
+                    "id": mid,
+                    "nom": nom,
+                    "statut": statut,
+                    "detail": str(m.get("detail") or ""),
+                    "taille_texte": str(m.get("taille_texte") or ""),
+                    "image_url": str(m.get("image_url") or ""),
+                    "description_courte": str(m.get("description_courte") or ""),
+                })
 
         cibles = [it["id"] for it in items]
         if not cibles:
@@ -1004,7 +1102,7 @@ class ApiLauncherGOT:
                 self.resultats_mods_serveur = mods_res
 
             mods_bloquants = [
-                m for m in mods_res if m.get("statut") in ("MANQUANT", "MAJ_ATTENTE")
+                m for m in mods_res if m.get("statut") in STATUTS_BLOQUANTS
             ]
             if mods_bloquants:
                 res_steam = self.forcer_maj_mods_manquants()

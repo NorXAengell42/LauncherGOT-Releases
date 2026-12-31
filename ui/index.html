@@ -37,7 +37,7 @@
           <div class="brand-badge"><div class="brand-badge-inner">GOT</div></div>
           <div class="brand-txt">
             <strong>Launcher</strong>
-            <span><span id="app-version">v3.2.5-web</span> · Arma 3</span>
+            <span><span id="app-version">v3.2.6-web</span> · Arma 3</span>
           </div>
         </div>
 
@@ -313,7 +313,7 @@
     </div>
   </div>
 
-  <!-- Modale guidée mods manquants / MàJ (un par un) -->
+  <!-- Modale guidée mods manquants / en cours (chaque ligne = bandeau direct) -->
   <div class="modal-backdrop" id="modal-mods-manquants" onclick="if (event.target === this) fermerModalModsManquants()">
     <div class="modal-box modal-guide">
       <div class="guide-head">
@@ -321,23 +321,7 @@
         <span class="badge badge-dim" id="guide-mods-counter">0 / 0</span>
       </div>
       <div class="guide-progress"><div class="guide-progress-bar" id="guide-mods-progress"></div></div>
-
-      <div class="guide-card" id="guide-mod-card">
-        <div class="guide-card-top">
-          <div style="min-width:0;">
-            <strong id="guide-mod-nom">—</strong>
-            <div class="guide-mod-id" id="guide-mod-id">ID : —</div>
-          </div>
-          <span class="badge badge-warn" id="guide-mod-badge">MANQUANT</span>
-        </div>
-        <p class="guide-consigne" id="guide-mod-consigne">
-          Clique sur <strong>Ouvrir dans Steam</strong>, abonne-toi au mod dans le Workshop (ou laisse Steam le mettre à jour), puis passe au suivant.
-        </p>
-        <div class="guide-card-actions">
-          <button type="button" class="btn-flat primary" id="guide-btn-ouvrir" onclick="guideOuvrirModCourant()">Ouvrir dans Steam</button>
-          <button type="button" class="btn-flat" id="guide-btn-suivant" onclick="guidePasserAuSuivant()">Passer au suivant</button>
-        </div>
-      </div>
+      <p class="guide-sub-hint">Clique sur un mod pour ouvrir directement sa fiche Steam Workshop. Dès qu’un mod est prêt, il se retire automatiquement de la liste.</p>
 
       <div class="guide-list" id="guide-mods-list"></div>
 

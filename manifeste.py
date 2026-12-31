@@ -147,8 +147,9 @@ def construire_profil_depuis_statut_distant(statut):
 def verifier_mods_profil(profil, dossier_workshop, chemin_acf):
     """
     Vérifie l'état local de chaque mod requis par un profil distant.
-    Retourne une liste de dicts {id, nom, statut, type, chemin, detail}.
-    Statuts possibles : 'OK', 'MAJ_ATTENTE', 'MANQUANT', 'INFO_LOCAL'.
+    Retourne une liste de dicts {id, nom, statut, type, chemin, detail, abonne, en_telechargement}.
+    Statuts possibles : 'OK', 'MAJ_ATTENTE', 'EN_TELECHARGEMENT', 'ABONNE_EN_ATTENTE',
+                        'MANQUANT', 'INFO_LOCAL'.
     """
     etat_acf = lire_etat_acf_workshop(chemin_acf) if chemin_acf else {}
     resultats = []
@@ -171,10 +172,22 @@ def verifier_mods_profil(profil, dossier_workshop, chemin_acf):
         tu_dernier = int(info_acf.get("latest_timeupdated", 0))
         manifest = info_acf.get("manifest", "")
         latest_manifest = info_acf.get("latest_manifest", "")
+        abonne = bool(info_acf.get("abonne", False))
+        en_dl = bool(info_acf.get("en_telechargement", False))
 
         if not present:
-            statut = "MANQUANT"
-            detail = "Non téléchargé ou dossier sans .pbo"
+            if en_dl:
+                statut = "EN_TELECHARGEMENT"
+                detail = "Téléchargement Steam en cours"
+            elif abonne:
+                statut = "ABONNE_EN_ATTENTE"
+                detail = "Abonné sur Steam · en attente de téléchargement"
+            else:
+                statut = "MANQUANT"
+                detail = "Non abonné ou non téléchargé"
+        elif en_dl:
+            statut = "EN_TELECHARGEMENT"
+            detail = "Mise à jour Steam en cours"
         elif (
             (tu_dernier > tu_local and tu_local > 0)
             or (latest_manifest and manifest and latest_manifest != manifest)
@@ -195,6 +208,8 @@ def verifier_mods_profil(profil, dossier_workshop, chemin_acf):
             "type": "workshop",
             "chemin": dossier_mod if present else "",
             "detail": detail,
+            "abonne": abonne or present,
+            "en_telechargement": en_dl,
         })
 
     for entree_locale in profil.get("mods_locaux", []):

@@ -4,6 +4,16 @@ Retrouvez ici, de façon claire et concise, l'évolution du **Launcher G.O.T**.
 
 ---
 
+## v3.2.6-web — 31 décembre 2026
+*Détection des mods déjà abonnés/en téléchargement, cache des infos Workshop et liste directe par ligne.*
+
+### Améliorations
+- **Détection réelle des abonnements et téléchargements Steam** : le launcher lit désormais `subscribedby` dans `appworkshop_107410.acf` ainsi que les dossiers `downloads/107410` et `temp/107410` pour distinguer **Non abonné**, **Abonné · en attente**, **Téléchargement…** et **MàJ attente**. Le bouton principal affiche **TÉLÉCHARGEMENT (N)** lorsqu’aucun mod ne manque d’abonnement.
+- **Infos Steam Workshop mises en cache** : ajout d’un cache local (`infos_workshop_cache.json`, API officielle batch) pour afficher le vrai nom, la taille, la miniature et un résumé court au lieu de `Mod #ID`.
+- **Modale « Mods à récupérer » simplifiée** : suppression du gros bandeau en haut ; chaque ligne est un bandeau autonome cliquable qui ouvre directement sa fiche Steam Workshop, met à jour son état en direct et se retire automatiquement dès que le mod est prêt.
+
+---
+
 ## v3.2.5-web — 31 décembre 2026
 *Confirmation du profil Arma 3, fenêtre librement déplaçable/redimensionnable et liste des mods manquants épurée.*
 

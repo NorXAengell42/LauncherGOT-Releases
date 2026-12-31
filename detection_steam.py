@@ -171,16 +171,31 @@ def trouver_workshop_arma3(bibliotheques=None):
 
 def lire_etat_acf_workshop(chemin_acf):
     """
-    Extrait les métadonnées locales de chaque mod dans appworkshop_107410.acf.
-    Retourne {mod_id: {timeupdated, latest_timeupdated, size, manifest, latest_manifest}}.
+    Extrait les métadonnées locales de chaque mod dans appworkshop_107410.acf
+    et détecte les téléchargements/abonnements Steam en cours.
+    Retourne {mod_id: {timeupdated, latest_timeupdated, size, manifest, latest_manifest,
+                       installe, abonne, en_telechargement}}.
     """
     donnees = parser_vdf(chemin_acf)
     racine = donnees.get("AppWorkshop") or {}
     installes = racine.get("WorkshopItemsInstalled") or {}
     details = racine.get("WorkshopItemDetails") or {}
 
+    ids_en_dl = set()
+    if chemin_acf:
+        dossier_ws = os.path.dirname(chemin_acf)
+        for sous in ("downloads", "temp"):
+            dossier_app = os.path.join(dossier_ws, sous, APP_ID_ARMA3)
+            if os.path.isdir(dossier_app):
+                try:
+                    for entree in os.listdir(dossier_app):
+                        if entree.isdigit():
+                            ids_en_dl.add(str(entree))
+                except OSError:
+                    pass
+
     etat = {}
-    tous_ids = set()
+    tous_ids = set(ids_en_dl)
     if isinstance(installes, dict):
         tous_ids.update(installes.keys())
     if isinstance(details, dict):
@@ -200,12 +215,18 @@ def lire_etat_acf_workshop(chemin_acf):
             except (TypeError, ValueError):
                 return defaut
 
+        abonne = bool(str(det.get("subscribedby") or "").strip())
+        installe = isinstance(installes, dict) and str(mod_id) in installes
+
         etat[str(mod_id)] = {
             "size": _entier(inst.get("size")),
             "timeupdated": _entier(inst.get("timeupdated") or det.get("timeupdated")),
             "latest_timeupdated": _entier(det.get("latest_timeupdated")),
             "manifest": str(inst.get("manifest") or det.get("manifest") or ""),
             "latest_manifest": str(det.get("latest_manifest") or ""),
+            "installe": installe,
+            "abonne": abonne,
+            "en_telechargement": str(mod_id) in ids_en_dl,
         }
 
     return etat
