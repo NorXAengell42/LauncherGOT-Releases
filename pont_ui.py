@@ -1,0 +1,1006 @@
+# -*- coding: utf-8 -*-
+"""
+Pont Python <-> WebView2 (pywebview) pour le Launcher G.O.T Arma 3.
+Réutilise l'intégralité des modules métier existants sans duplication.
+"""
+
+import base64
+import json
+import mimetypes
+import os
+import sys
+import threading
+import time
+import webbrowser
+
+try:
+    import winsound
+except ImportError:
+    winsound = None
+
+from auto_update import telecharger_et_preparer_maj, verifier_mise_a_jour
+from client_ws import ClientStatutWS
+from config_joueur import (
+    charger_config_joueur,
+    sauvegarder_config_joueur,
+    url_ws_depuis_url_statut,
+)
+from dependances_steam import (
+    lire_cache_dependances,
+    recuperer_infos_workshop,
+    telecharger_image_mod,
+)
+from detection_steam import (
+    lister_profils_arma3,
+    trouver_arma3_exe,
+    trouver_bibliotheques_steam,
+    trouver_chemin_steam,
+    trouver_workshop_arma3,
+)
+from gestion_mimalloc import installer_mimalloc, nom_malloc_mimalloc_local
+from identite_appareil import (
+    calculer_empreinte_materielle,
+    demander_activation,
+    recuperer_connexion_serveur,
+    verifier_statut_activation,
+)
+from jonctions_workshop import synchroniser_jonctions_workshop
+from lanceur_arma import (
+    lancer_arma3,
+    ouvrir_dernier_rpt_client,
+    ouvrir_dossier_mod,
+    ouvrir_mod_steam,
+    ouvrir_telechargements_steam,
+    steam_est_lance,
+)
+from manifeste import (
+    construire_profil_depuis_statut_distant,
+    extraire_connexion_statut,
+    recuperer_statut_distant,
+    verifier_mods_profil,
+)
+from presets_mods import (
+    charger_presets,
+    charger_presets_missions,
+    definir_preset,
+    enregistrer_preset_mission,
+    lire_details_mod,
+    lister_mods_workshop_locaux,
+    supprimer_preset,
+    supprimer_preset_mission,
+)
+from requete_a2s import interroger_info_a2s, interroger_joueurs_a2s
+from themes_got import options_themes
+from verification_maj import lire_etat_maj_en_cache, verifier_maj_mods
+
+VERSION_LAUNCHER = "v3.2.0-web"
+INTERVALLE_SECOURS_SEC = 8.0
+
+
+def _chemin_ressource_interne(nom_relatif):
+    """Résout un fichier embarqué (source ou PyInstaller _MEIPASS)."""
+    base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(base, nom_relatif)
+
+
+def _encoder_image_data_uri(chemin_image):
+    """Encode une image locale en data URI pour affichage fiable dans WebView2."""
+    if not chemin_image or not os.path.isfile(chemin_image):
+        return ""
+    mime, _ = mimetypes.guess_type(chemin_image)
+    if not mime:
+        mime = "image/jpeg"
+    try:
+        with open(chemin_image, "rb") as f:
+            b64 = base64.b64encode(f.read()).decode("ascii")
+        return f"data:{mime};base64,{b64}"
+    except OSError:
+        return ""
+
+
+def _lister_mallocs_disponibles(arma3_exe):
+    """Liste les allocateurs mémoire (.dll) présents dans <Arma 3>\\Dll\\."""
+    noms = []
+    if arma3_exe and os.path.isfile(arma3_exe):
+        dossier_dll = os.path.join(os.path.dirname(arma3_exe), "Dll")
+        if os.path.isdir(dossier_dll):
+            try:
+                for entree in sorted(os.listdir(dossier_dll)):
+                    bas = entree.lower()
+                    if bas.endswith(".dll") and ("malloc" in bas or "mimalloc" in bas):
+                        noms.append(os.path.splitext(entree)[0])
+            except OSError:
+                pass
+    return noms
+
+
+class ApiLauncherGOT:
+    """API exposée à JavaScript via pywebview (window.pywebview.api)."""
+
+    def __init__(self):
+        self._window = None
+        self._stop_event = threading.Event()
+        self._verrou = threading.RLock()
+        self.config = charger_config_joueur()
+        self.chemin_steam = trouver_chemin_steam()
+        self.bibliotheques = trouver_bibliotheques_steam(self.chemin_steam)
+        self.dossier_workshop, self.chemin_acf = trouver_workshop_arma3(self.bibliotheques)
+        self.arma3_exe = self._resoudre_arma3_exe()
+        self.mods_locaux = []
+        self.mods_par_id = {}
+        self.statut_distant = None
+        self.serveurs_distants = []
+        self.serveur_selectionne_id = ""
+        self.statut_serveur_actif = None
+        self.profil_serveur = None
+        self.connexion_serveur = {"hote_public": "", "port": 2302, "mot_de_passe": "", "source": "aucune"}
+        self.resultats_mods_serveur = []
+        self.serveur_etait_pret = False
+        self._premier_statut_recu = False
+        self._fenetre_maximisee = False
+        self._info_maj_dispo = None
+        self._maj_en_cours = False
+        self._etat_activation = {"statut": "en_verification", "empreinte_courte": "", "a_jeton": False}
+        self.client_ws = None
+        self.ws_etat = "deconnecte"
+        self._boucle_demarree = False
+
+    def attacher_fenetre(self, window):
+        """Associe la fenêtre pywebview pour les notifications Python -> JS."""
+        self._window = window
+
+    def fermer(self):
+        """Arrête proprement les threads de fond et la connexion WebSocket."""
+        self._stop_event.set()
+        if self.client_ws is not None:
+            try:
+                self.client_ws.arreter()
+            except Exception:
+                pass
+
+    def _resoudre_arma3_exe(self):
+        manuel = (self.config.get("chemin_arma3_exe") or "").strip()
+        if manuel and os.path.isfile(manuel):
+            return manuel
+        return trouver_arma3_exe(self.bibliotheques) or ""
+
+    def _executer_js(self, nom_fonction, *args):
+        fen = self._window
+        if fen is None or self._stop_event.is_set():
+            return
+        try:
+            args_json = ", ".join(json.dumps(a, ensure_ascii=False) for a in args)
+            fen.evaluate_js(f"if (window.{nom_fonction}) window.{nom_fonction}({args_json});")
+        except Exception:
+            pass
+
+    def _scanner_mods_locaux(self):
+        self.dossier_workshop, self.chemin_acf = trouver_workshop_arma3(self.bibliotheques)
+        mods = lister_mods_workshop_locaux(self.dossier_workshop, self.chemin_acf)
+        for mod in mods:
+            etat_cache = lire_etat_maj_en_cache(mod["id"], mod.get("timeupdated", 0))
+            mod["etat_maj"] = etat_cache.get("statut", "inconnu")
+        with self._verrou:
+            self.mods_locaux = mods
+            self.mods_par_id = {m["id"]: m for m in mods}
+        return mods
+
+    def initialiser(self):
+        """Appel initial depuis JS dès pywebviewready."""
+        mods = self._scanner_mods_locaux()
+        if not self._boucle_demarree:
+            self._boucle_demarree = True
+            threading.Thread(target=self._tache_jonctions, daemon=True).start()
+            threading.Thread(target=self._tache_mimalloc_auto, daemon=True).start()
+            threading.Thread(target=self._tache_verif_maj_auto, args=(True,), daemon=True).start()
+            threading.Thread(target=self._tache_verif_activation, daemon=True).start()
+            self._demarrer_ws()
+            threading.Thread(target=self._boucle_secours, daemon=True).start()
+            threading.Thread(target=self.rafraichir_serveur, daemon=True).start()
+
+        return {
+            "version": VERSION_LAUNCHER,
+            "config": self.config,
+            "themes": [{"cle": c, "libelle": lib} for c, lib in options_themes()],
+            "profils_arma": lister_profils_arma3(),
+            "mallocs": _lister_mallocs_disponibles(self.arma3_exe),
+            "mods": mods,
+            "presets_perso": charger_presets(),
+            "presets_missions": charger_presets_missions(),
+            "steam_ok": steam_est_lance(),
+            "dernier_preset_solo": self.config.get("dernier_preset_solo", ""),
+            "mode_exe": bool(getattr(sys, "frozen", False)),
+        }
+
+    # ==================== CONTRÔLES FENÊTRE SANS BORDURE ====================
+
+    def fenetre_minimiser(self):
+        if self._window is None:
+            return False
+        try:
+            self._window.minimize()
+            return True
+        except Exception:
+            return False
+
+    def fenetre_agrandir_ou_restaurer(self):
+        if self._window is None:
+            return False
+        try:
+            if self._fenetre_maximisee:
+                self._window.restore()
+                self._fenetre_maximisee = False
+            else:
+                self._window.maximize()
+                self._fenetre_maximisee = True
+            return self._fenetre_maximisee
+        except Exception:
+            return False
+
+    def fenetre_fermer(self):
+        self.fermer()
+        if self._window is None:
+            return False
+        try:
+            self._window.destroy()
+            return True
+        except Exception:
+            return False
+
+    # ==================== TÂCHES DE FOND ====================
+
+    def _tache_jonctions(self):
+        if not self.arma3_exe or not self.mods_locaux:
+            return
+        try:
+            res = synchroniser_jonctions_workshop(self.arma3_exe, self.mods_locaux)
+            self._executer_js("__got_on_jonctions", res)
+        except Exception:
+            pass
+
+    def _tache_mimalloc_auto(self):
+        if not self.arma3_exe or not os.path.isfile(self.arma3_exe):
+            return
+        if nom_malloc_mimalloc_local(self.arma3_exe):
+            return
+        ok, nom, msg = installer_mimalloc(self.arma3_exe)
+        if ok and nom:
+            self.config["malloc"] = nom
+            sauvegarder_config_joueur(self.config)
+            self._executer_js(
+                "__got_on_mimalloc",
+                {"ok": True, "message": msg, "mallocs": _lister_mallocs_disponibles(self.arma3_exe)},
+            )
+
+    def _demarrer_ws(self):
+        url_statut = (self.config.get("url_statut_distant") or "").strip()
+        url_ws = url_ws_depuis_url_statut(url_statut)
+        if not url_ws:
+            return
+        if self.client_ws is not None:
+            try:
+                self.client_ws.arreter()
+            except Exception:
+                pass
+        self.client_ws = ClientStatutWS(
+            url_ws=url_ws,
+            callback_statut=self._on_ws_statut,
+            callback_etat_ws=self._on_ws_etat,
+            callback_maj=self._on_ws_maj,
+            callback_activation=self._on_ws_activation,
+        )
+        self.client_ws.demarrer()
+
+    def _on_ws_etat(self, etat):
+        self.ws_etat = etat
+        self._executer_js("__got_on_ws_state", etat)
+
+    def _on_ws_statut(self, donnees):
+        if isinstance(donnees, dict):
+            self._traiter_statut_serveur(donnees, "")
+
+    def _on_ws_maj(self, charge):
+        """Push instantané de MàJ launcher depuis le Worker (0 polling)."""
+        version = str((charge or {}).get("version") or "").strip()
+        notes = str((charge or {}).get("notes") or "").strip()
+        if not version or version == VERSION_LAUNCHER:
+            return
+        threading.Thread(target=self._tache_verif_maj_auto, args=(False,), daemon=True).start()
+
+    def _on_ws_activation(self, charge):
+        """Débloque/rebloque instantanément dès décision admin sur le Worker."""
+        threading.Thread(target=self._tache_verif_activation, daemon=True).start()
+
+    def _tache_verif_activation(self):
+        url = (self.config.get("url_statut_distant") or "").strip()
+        res = verifier_statut_activation(url)
+        with self._verrou:
+            self._etat_activation = res
+        self._executer_js("__got_on_activation", res)
+
+    def obtenir_etat_activation(self):
+        with self._verrou:
+            if self._etat_activation.get("statut") == "en_verification":
+                _, code = calculer_empreinte_materielle()
+                return {"statut": "en_verification", "empreinte_courte": code, "a_jeton": False}
+            return dict(self._etat_activation)
+
+    def demander_activation_appareil(self):
+        url = (self.config.get("url_statut_distant") or "").strip()
+        profil = (self.config.get("nom_profil_arma") or "").strip()
+        if not profil:
+            profils = lister_profils_arma3()
+            profil = profils[0] if profils else "Joueur"
+        res = demander_activation(url, profil, VERSION_LAUNCHER)
+        with self._verrou:
+            self._etat_activation = {
+                "ok": res.get("ok", False),
+                "statut": res.get("statut", "non_active"),
+                "empreinte_courte": res.get("empreinte_courte", ""),
+                "a_jeton": res.get("statut") == "approuve",
+                "message": res.get("message") or res.get("erreur") or "",
+            }
+            out = dict(self._etat_activation)
+        self._executer_js("__got_on_activation", out)
+        return out
+
+    def _boucle_secours(self):
+        while not self._stop_event.wait(INTERVALLE_SECOURS_SEC):
+            if self.ws_etat != "connecte":
+                self.rafraichir_serveur()
+
+    def _tache_verif_maj_auto(self, au_demarrage=False):
+        repo = (self.config.get("github_repo") or "").strip()
+        if not repo or self._maj_en_cours:
+            return
+        try:
+            info = verifier_mise_a_jour(repo, VERSION_LAUNCHER)
+        except Exception:
+            return
+        if not isinstance(info, dict) or not info.get("disponible"):
+            return
+        self._info_maj_dispo = info
+        if au_demarrage and getattr(sys, "frozen", False) and self.config.get("auto_update", True):
+            self.appliquer_maj_launcher()
+        else:
+            self._executer_js(
+                "__got_on_update_available",
+                {
+                    "version": info.get("version", ""),
+                    "notes": info.get("notes", ""),
+                    "mode_exe": bool(getattr(sys, "frozen", False)),
+                },
+            )
+
+    def _interroger_a2s(self, statut, connexion):
+        if not isinstance(statut, dict) or not statut.get("en_ligne"):
+            return [], None
+        hote = connexion.get("hote_public") or self.config.get("hote_serveur") or "127.0.0.1"
+        port_jeu = int(connexion.get("port") or statut.get("port") or 2302)
+        ports_candidats = []
+        port_q = statut.get("port_query")
+        if port_q:
+            ports_candidats.append(int(port_q))
+        ports_candidats.extend([port_jeu + 1, 2303, 2313])
+        vus = set()
+        for p in ports_candidats:
+            if p in vus:
+                continue
+            vus.add(p)
+            t0 = time.monotonic()
+            info = interroger_info_a2s(hote, p, timeout=0.6)
+            if info:
+                ping_ms = max(1, int((time.monotonic() - t0) * 1000))
+                joueurs = interroger_joueurs_a2s(hote, p, timeout=0.6) or []
+                return joueurs, ping_ms
+        return [], None
+
+    def _extraire_liste_serveurs(self, statut):
+        """Construit la liste ordonnée des serveurs visibles depuis la réponse Worker."""
+        if not isinstance(statut, dict):
+            return []
+        liste = statut.get("liste_serveurs")
+        if isinstance(liste, list) and liste:
+            resultat = []
+            for entree in liste:
+                if not isinstance(entree, dict):
+                    continue
+                if entree.get("visible_launcher") is False:
+                    continue
+                sid = str(entree.get("serveur_id") or entree.get("profil_id") or "principal").strip()
+                copie = dict(entree)
+                copie["serveur_id"] = sid
+                resultat.append(copie)
+            if resultat:
+                return resultat
+        copie = dict(statut)
+        copie["serveur_id"] = str(statut.get("serveur_id") or statut.get("profil_id") or "principal").strip()
+        if copie.get("visible_launcher") is False:
+            return []
+        return [copie]
+
+    def _resume_serveur(self, s):
+        sid = s.get("serveur_id", "")
+        nom_defaut = "Serveur G.O.T"
+        if sid == "vps_liberation":
+            nom_defaut = "Libération"
+        elif sid == "milsim":
+            nom_defaut = "MilSim"
+        return {
+            "serveur_id": sid,
+            "origine": s.get("origine", ""),
+            "profil_id": s.get("profil_id", ""),
+            "profil_nom": s.get("profil_nom") or nom_defaut,
+            "etat": s.get("etat", "hors_ligne"),
+            "en_ligne": bool(s.get("en_ligne")),
+            "port": int(s.get("port") or 2302),
+            "nb_mods": len(s.get("mods_workshop") or []),
+            "nb_joueurs": len(s.get("joueurs_arma") or []),
+            "file_patching": bool(s.get("file_patching")),
+            "tfrs_actif": bool(s.get("tfrs_actif")),
+            "message_info": s.get("message_info", ""),
+        }
+
+    def _appliquer_selection_serveur(self, erreur="", interroger_a2s=True):
+        with self._verrou:
+            liste = list(self.serveurs_distants)
+            sid = self.serveur_selectionne_id
+            cible = None
+            if sid:
+                for s in liste:
+                    if s.get("serveur_id") == sid:
+                        cible = s
+                        break
+            if cible is None and liste:
+                cible = liste[0]
+                self.serveur_selectionne_id = cible.get("serveur_id", "")
+
+            statut_actif = cible if cible is not None else self.statut_distant
+            self.statut_serveur_actif = statut_actif
+            self.connexion_serveur = extraire_connexion_statut(statut_actif) if statut_actif else {
+                "hote_public": "",
+                "port": 2302,
+                "mot_de_passe": "",
+                "source": "aucune",
+            }
+            self.profil_serveur = (
+                construire_profil_depuis_statut_distant(statut_actif) if statut_actif else None
+            )
+            self.dossier_workshop, self.chemin_acf = trouver_workshop_arma3(self.bibliotheques)
+            mods = (
+                verifier_mods_profil(self.profil_serveur, self.dossier_workshop, self.chemin_acf)
+                if self.profil_serveur
+                else []
+            )
+            self.resultats_mods_serveur = mods
+            resumes = [self._resume_serveur(s) for s in liste]
+            sid_actif = self.serveur_selectionne_id
+
+        en_ligne = bool(statut_actif and statut_actif.get("en_ligne"))
+        nb_manquants = sum(1 for m in mods if m["statut"] == "MANQUANT")
+        nb_maj = sum(1 for m in mods if m["statut"] == "MAJ_ATTENTE")
+        mods_bloquants = (nb_manquants + nb_maj) > 0
+        pret = en_ligne and not mods_bloquants and bool(self.arma3_exe)
+
+        # Ne jamais jouer de bip sonore au premier chargement du statut (évite le faux « son d'erreur » au lancement)
+        if (
+            self._premier_statut_recu
+            and pret
+            and not self.serveur_etait_pret
+            and self.config.get("notif_serveur_pret", True)
+        ):
+            if winsound is not None:
+                try:
+                    winsound.MessageBeep(winsound.MB_ICONASTERISK)
+                except Exception:
+                    pass
+        self._premier_statut_recu = True
+        self.serveur_etait_pret = pret
+
+        joueurs, ping_ms = (
+            self._interroger_a2s(statut_actif, self.connexion_serveur)
+            if (en_ligne and interroger_a2s)
+            else ([], None)
+        )
+        payload = {
+            "statut": statut_actif,
+            "serveurs": resumes,
+            "serveur_selectionne_id": sid_actif,
+            "erreur": erreur,
+            "mods": mods,
+            "nb_manquants": nb_manquants,
+            "nb_maj": nb_maj,
+            "joueurs": joueurs,
+            "ping_ms": ping_ms,
+            "pret": pret,
+            "steam_ok": steam_est_lance(),
+        }
+        self._executer_js("__got_on_serveur", payload)
+
+    def _traiter_statut_serveur(self, statut, erreur):
+        with self._verrou:
+            self.statut_distant = statut
+            self.serveurs_distants = self._extraire_liste_serveurs(statut)
+        self._appliquer_selection_serveur(erreur=erreur, interroger_a2s=True)
+
+    # ==================== ACTIONS EXPOSÉES À JS ====================
+
+    def selectionner_serveur(self, serveur_id):
+        sid = str(serveur_id or "").strip()
+        with self._verrou:
+            if sid:
+                self.serveur_selectionne_id = sid
+        threading.Thread(
+            target=self._appliquer_selection_serveur,
+            kwargs={"erreur": "", "interroger_a2s": True},
+            daemon=True,
+        ).start()
+        return True
+
+    def rafraichir_serveur(self):
+        url = (self.config.get("url_statut_distant") or "").strip()
+        statut, err = recuperer_statut_distant(url, timeout=4.0)
+        self._traiter_statut_serveur(statut, err)
+        return True
+
+    def obtenir_details_local_mod(self, mod_id):
+        """Retourne immédiatement les infos locales et le cache disque (zéro appel réseau)."""
+        mod_id_str = str(mod_id or "").strip()
+        with self._verrou:
+            mod = self.mods_par_id.get(mod_id_str)
+        if not mod:
+            return {}
+
+        details = lire_details_mod(
+            mod.get("chemin", ""),
+            mod_id=mod_id_str,
+            taille=mod.get("taille", 0),
+            timeupdated=mod.get("timeupdated", 0),
+        )
+        try:
+            entree_dep = lire_cache_dependances(mod_id_str) or {}
+        except Exception:
+            entree_dep = {}
+
+        if isinstance(entree_dep, dict) and entree_dep:
+            if entree_dep.get("description") and details.get("description", "").startswith("Aucune"):
+                details["description"] = entree_dep["description"]
+            details["dependances"] = entree_dep.get("dependances") or []
+            chemin_img = entree_dep.get("image_locale") or ""
+            details["image_data"] = _encoder_image_data_uri(chemin_img) if chemin_img else ""
+            details["cache_complet"] = bool(details["image_data"])
+        else:
+            details["dependances"] = []
+            details["image_data"] = ""
+            details["cache_complet"] = False
+
+        details["etat_maj"] = mod.get("etat_maj", "inconnu")
+        return details
+
+    def obtenir_details_workshop_mod(self, mod_id):
+        """Charge en arrière-plan les métadonnées/image Workshop et l'état MàJ (avec cache)."""
+        mod_id_str = str(mod_id or "").strip()
+        with self._verrou:
+            mod = self.mods_par_id.get(mod_id_str)
+        if not mod:
+            return {}
+
+        details = lire_details_mod(
+            mod.get("chemin", ""),
+            mod_id=mod_id_str,
+            taille=mod.get("taille", 0),
+            timeupdated=mod.get("timeupdated", 0),
+        )
+        try:
+            entree_dep = lire_cache_dependances(mod_id_str) or {}
+        except Exception:
+            entree_dep = {}
+        if not entree_dep:
+            try:
+                entree_dep = recuperer_infos_workshop(mod_id_str) or {}
+            except Exception:
+                entree_dep = {}
+
+        if isinstance(entree_dep, dict):
+            if entree_dep.get("description") and details.get("description", "").startswith("Aucune"):
+                details["description"] = entree_dep["description"]
+            details["dependances"] = entree_dep.get("dependances") or []
+            chemin_img = entree_dep.get("image_locale") or ""
+            if not chemin_img or not os.path.isfile(chemin_img):
+                url_img = entree_dep.get("image_url") or ""
+                if url_img:
+                    try:
+                        chemin_img = telecharger_image_mod(mod_id_str, url_img) or ""
+                    except Exception:
+                        chemin_img = ""
+            details["image_data"] = _encoder_image_data_uri(chemin_img)
+        else:
+            details["dependances"] = []
+            details["image_data"] = ""
+
+        try:
+            res_maj = verifier_maj_mods(
+                {mod_id_str: mod.get("timeupdated", 0)},
+                forcer=False,
+            )
+            info_maj = res_maj.get(mod_id_str) or {}
+            details["etat_maj"] = info_maj.get("statut", mod.get("etat_maj", "inconnu"))
+            with self._verrou:
+                if mod_id_str in self.mods_par_id:
+                    self.mods_par_id[mod_id_str]["etat_maj"] = details["etat_maj"]
+        except Exception:
+            details["etat_maj"] = mod.get("etat_maj", "inconnu")
+
+        details["cache_complet"] = True
+        return details
+
+    def obtenir_details_mod(self, mod_id):
+        """Alias rétro-compatible complet."""
+        return self.obtenir_details_workshop_mod(mod_id)
+
+    def forcer_maj_mods_manquants(self):
+        """Ouvre Steam Workshop pour les mods manquants ou en attente de MàJ + téléchargements."""
+        with self._verrou:
+            mods_res = list(self.resultats_mods_serveur)
+        cibles = [
+            str(m["id"])
+            for m in mods_res
+            if m.get("statut") in ("MANQUANT", "MAJ_ATTENTE") and str(m.get("id", "")).isdigit()
+        ]
+        for mid in cibles[:5]:
+            try:
+                ouvrir_mod_steam(mid)
+            except Exception:
+                pass
+        try:
+            ouvrir_telechargements_steam()
+        except Exception:
+            pass
+        return {
+            "ok": bool(cibles),
+            "nb": len(cibles),
+            "message": (
+                f"{len(cibles)} mod(s) à récupérer : pages Steam ouvertes et téléchargements lancés."
+                if cibles
+                else "Aucun mod manquant ou à mettre à jour."
+            ),
+        }
+
+    def verifier_maj_tous(self, forcer=True):
+        def _tache():
+            with self._verrou:
+                mods_map = {m["id"]: m.get("timeupdated", 0) for m in self.mods_locaux}
+            res = verifier_maj_mods(mods_map, forcer=bool(forcer))
+            with self._verrou:
+                for mid, info in res.items():
+                    if mid in self.mods_par_id:
+                        self.mods_par_id[mid]["etat_maj"] = info.get("statut", "inconnu")
+            self._executer_js("__got_on_maj_batch", res)
+
+        threading.Thread(target=_tache, daemon=True).start()
+        return True
+
+    def sauvegarder_preset_perso(self, nom, ids_mods):
+        ok = definir_preset(nom, ids_mods)
+        if ok:
+            self.config["dernier_preset_solo"] = str(nom).strip()
+            sauvegarder_config_joueur(self.config)
+        return {"ok": ok, "presets_perso": charger_presets()}
+
+    def supprimer_preset(self, type_preset, nom):
+        if type_preset == "missions":
+            ok = supprimer_preset_mission(nom)
+            return {"ok": ok, "presets_missions": charger_presets_missions()}
+        ok = supprimer_preset(nom)
+        return {"ok": ok, "presets_perso": charger_presets()}
+
+    def _appliquer_action_post_lancement(self):
+        action = (self.config.get("apres_lancement") or "garder").lower()
+        if self._window is None:
+            return
+        try:
+            if action == "reduire":
+                self._window.minimize()
+            elif action == "fermer":
+                self.fermer()
+                self._window.destroy()
+        except Exception:
+            pass
+
+    def rejoindre_serveur(self, mdp_manuel=""):
+        def _tache():
+            with self._verrou:
+                profil = self.profil_serveur
+                statut = self.statut_serveur_actif or self.statut_distant
+                connexion = dict(self.connexion_serveur)
+                mods_res = list(self.resultats_mods_serveur)
+
+            if not profil or not statut:
+                self._executer_js("__got_on_launch_done", {"ok": False, "message": "Statut serveur indisponible."})
+                return
+
+            # Vérification pré-lancement systématique des mods requis
+            self._executer_js("__got_on_launch_status", "Vérification des mods requis…", "ok")
+            self.dossier_workshop, self.chemin_acf = trouver_workshop_arma3(self.bibliotheques)
+            mods_res = verifier_mods_profil(profil, self.dossier_workshop, self.chemin_acf)
+            with self._verrou:
+                self.resultats_mods_serveur = mods_res
+
+            mods_bloquants = [
+                m for m in mods_res if m.get("statut") in ("MANQUANT", "MAJ_ATTENTE")
+            ]
+            if mods_bloquants:
+                res_steam = self.forcer_maj_mods_manquants()
+                self._appliquer_selection_serveur(erreur="", interroger_a2s=False)
+                self._executer_js(
+                    "__got_on_launch_done",
+                    {
+                        "ok": False,
+                        "message": f"Lancement suspendu : {res_steam['message']}",
+                    },
+                )
+                return
+
+            dossiers_mods = [m["chemin"] for m in mods_res if m.get("statut") == "OK" and m.get("chemin")]
+            ids_ws = [str(m["id"]) for m in profil.get("mods_workshop", []) if m.get("id")]
+
+            # Récupération authentifiée côté serveur (zéro clé partagée dans l'exe)
+            url_statut = (self.config.get("url_statut_distant") or "").strip()
+            serveur_id = str(statut.get("serveur_id") or "").strip()
+            conn_privee, code_conn, err_conn = recuperer_connexion_serveur(url_statut, serveur_id)
+            if conn_privee is None:
+                if code_conn in (401, 403):
+                    threading.Thread(target=self._tache_verif_activation, daemon=True).start()
+                    self._executer_js(
+                        "__got_on_launch_done",
+                        {
+                            "ok": False,
+                            "message": "Appareil non activé ou révoqué. Demande l'activation pour rejoindre le serveur.",
+                        },
+                    )
+                    return
+                self._executer_js(
+                    "__got_on_launch_done",
+                    {"ok": False, "message": f"Connexion refusée ({err_conn})."},
+                )
+                return
+
+            hote = conn_privee.get("hote_public") or self.config.get("hote_serveur") or "127.0.0.1"
+            port = int(conn_privee.get("port") or profil.get("port") or 2302)
+            mdp = mdp_manuel or conn_privee.get("mot_de_passe") or ""
+
+            if hote not in ("127.0.0.1", "localhost"):
+                hote_local_cfg = (self.config.get("hote_serveur") or "127.0.0.1").strip()
+                cibles_locales = ["127.0.0.1"]
+                if hote_local_cfg and hote_local_cfg not in ("127.0.0.1", "localhost", hote):
+                    cibles_locales.append(hote_local_cfg)
+                for cible_locale in cibles_locales:
+                    if interroger_info_a2s(cible_locale, port + 1, timeout=0.35):
+                        hote = cible_locale
+                        break
+
+            ok, msg, _ = lancer_arma3(
+                arma3_exe=self.arma3_exe,
+                hote=hote,
+                port=port,
+                mot_de_passe=mdp,
+                dossiers_mods=dossiers_mods,
+                file_patching=bool(profil.get("file_patching", False)),
+                no_pause=bool(self.config.get("no_pause", True)),
+                window=bool(self.config.get("window", False)),
+                huge_pages=bool(self.config.get("huge_pages", True)),
+                enable_ht=bool(self.config.get("enable_ht", True)),
+                nom_profil_arma=self.config.get("nom_profil_arma", ""),
+                on_statut=lambda t: self._executer_js("__got_on_launch_status", t, "ok"),
+                malloc=self.config.get("malloc", ""),
+                cpu_count=self.config.get("cpu_count", 0),
+                args_perso=self.config.get("args_perso", ""),
+            )
+            presets_missions = None
+            if ok and ids_ws:
+                enregistrer_preset_mission(
+                    serveur=statut.get("profil_nom") or "Serveur G.O.T",
+                    mission=statut.get("mission") or "Mission",
+                    ids_mods=ids_ws,
+                )
+                presets_missions = charger_presets_missions()
+
+            self._executer_js(
+                "__got_on_launch_done",
+                {"ok": ok, "message": msg, "presets_missions": presets_missions},
+            )
+            if ok:
+                self._appliquer_action_post_lancement()
+
+        threading.Thread(target=_tache, daemon=True).start()
+        return True
+
+    def lancer_solo(self, ids_mods):
+        def _tache():
+            with self._verrou:
+                dossiers = [
+                    self.mods_par_id[mid]["chemin"]
+                    for mid in (ids_mods or [])
+                    if mid in self.mods_par_id and self.mods_par_id[mid].get("chemin")
+                ]
+            ok, msg, _ = lancer_arma3(
+                arma3_exe=self.arma3_exe,
+                dossiers_mods=dossiers,
+                solo=True,
+                no_pause=bool(self.config.get("no_pause", True)),
+                window=bool(self.config.get("window", False)),
+                huge_pages=bool(self.config.get("huge_pages", True)),
+                enable_ht=bool(self.config.get("enable_ht", True)),
+                nom_profil_arma=self.config.get("nom_profil_arma", ""),
+                on_statut=lambda t: self._executer_js("__got_on_launch_status", t, "ok"),
+                malloc=self.config.get("malloc", ""),
+                cpu_count=self.config.get("cpu_count", 0),
+                args_perso=self.config.get("args_perso", ""),
+            )
+            self._executer_js("__got_on_launch_done", {"ok": ok, "message": msg})
+            if ok:
+                self._appliquer_action_post_lancement()
+
+        threading.Thread(target=_tache, daemon=True).start()
+        return True
+
+    def sauvegarder_parametres(self, payload):
+        if not isinstance(payload, dict):
+            return {"ok": False}
+        ancienne_url = self.config.get("url_statut_distant", "")
+        self.config.update(payload)
+        ok = sauvegarder_config_joueur(self.config)
+        self.arma3_exe = self._resoudre_arma3_exe()
+        if payload.get("url_statut_distant") and payload.get("url_statut_distant") != ancienne_url:
+            self._demarrer_ws()
+        return {"ok": ok, "config": self.config}
+
+    def installer_mimalloc(self):
+        def _tache():
+            if not self.arma3_exe or not os.path.isfile(self.arma3_exe):
+                self._executer_js("__got_on_mimalloc", {"ok": False, "message": "arma3_x64.exe introuvable."})
+                return
+            ok, nom, msg = installer_mimalloc(self.arma3_exe, forcer_telechargement=True)
+            if ok and nom:
+                self.config["malloc"] = nom
+                sauvegarder_config_joueur(self.config)
+            self._executer_js(
+                "__got_on_mimalloc",
+                {"ok": ok, "message": msg, "mallocs": _lister_mallocs_disponibles(self.arma3_exe)},
+            )
+
+        threading.Thread(target=_tache, daemon=True).start()
+        return True
+
+    def parcourir_arma3_exe(self):
+        if self._window is None:
+            return ""
+        try:
+            import webview
+            choix = self._window.create_file_dialog(
+                webview.OPEN_DIALOG,
+                allow_multiple=False,
+                file_types=("Exécutable Arma 3 (arma3_x64.exe)", "Tous (*.*)"),
+            )
+            if choix:
+                return choix[0]
+        except Exception:
+            pass
+        return ""
+
+    def ouvrir_mod_steam(self, mod_id):
+        ouvrir_mod_steam(str(mod_id))
+        return True
+
+    def ouvrir_dossier_mod(self, mod_id):
+        with self._verrou:
+            mod = self.mods_par_id.get(str(mod_id))
+        if mod and mod.get("chemin"):
+            ouvrir_dossier_mod(mod["chemin"])
+            return True
+        return False
+
+    def ouvrir_telechargements_steam(self):
+        ouvrir_telechargements_steam()
+        return True
+
+    def ouvrir_rpt_client(self):
+        ouvrir_dernier_rpt_client()
+        return True
+
+    def ouvrir_github(self):
+        """Ouvre le dépôt GitHub public (code source et releases) dans le navigateur."""
+        repo = (self.config.get("github_repo") or "NorXAengell42/LauncherGOT-Releases").strip()
+        if not repo:
+            return False
+        url = repo if repo.startswith(("https://", "http://")) else f"https://github.com/{repo}"
+        try:
+            webbrowser.open(url)
+            return True
+        except Exception:
+            return False
+
+    def obtenir_changelog(self):
+        """Lit le fichier CHANGELOG.md embarqué (source ou PyInstaller)."""
+        chemin = _chemin_ressource_interne("CHANGELOG.md")
+        if not os.path.isfile(chemin):
+            return f"Version actuelle : {VERSION_LAUNCHER}\nAucun journal des modifications trouvé."
+        try:
+            with open(chemin, "r", encoding="utf-8", errors="replace") as f:
+                return f.read()
+        except OSError:
+            return f"Version actuelle : {VERSION_LAUNCHER}\nImpossible de lire le journal des modifications."
+
+    def verifier_maj_launcher(self):
+        repo = (self.config.get("github_repo") or "").strip()
+        if not repo:
+            return {
+                "ok": False,
+                "disponible": False,
+                "message": "Mises à jour automatiques non configurées (dépôt GitHub manquant).",
+            }
+        try:
+            info = verifier_mise_a_jour(repo, VERSION_LAUNCHER)
+            if isinstance(info, dict) and info.get("disponible"):
+                self._info_maj_dispo = info
+                self._executer_js(
+                    "__got_on_update_available",
+                    {
+                        "version": info.get("version", ""),
+                        "notes": info.get("notes", ""),
+                        "mode_exe": bool(getattr(sys, "frozen", False)),
+                    },
+                )
+                return {
+                    "ok": True,
+                    "disponible": True,
+                    "version": info.get("version", ""),
+                    "message": f"Nouvelle version disponible : {info.get('version')}",
+                }
+            return {
+                "ok": True,
+                "disponible": False,
+                "message": f"Launcher à jour ({VERSION_LAUNCHER}).",
+            }
+        except Exception as exc:
+            return {"ok": False, "disponible": False, "message": f"Erreur vérification MàJ : {exc}"}
+
+    def appliquer_maj_launcher(self):
+        """Télécharge la mise à jour vérifiée (SHA-256) et redémarre automatiquement (.exe)."""
+        if self._maj_en_cours:
+            return False
+        info = self._info_maj_dispo
+        if not isinstance(info, dict) or not info.get("url_exe"):
+            self._executer_js(
+                "__got_on_update_status",
+                {"ok": False, "etape": "erreur", "message": "Aucune mise à jour prête à installer."},
+            )
+            return False
+
+        self._maj_en_cours = True
+
+        def _tache():
+            def _progres(recus, total):
+                pct = int(recus * 100 / total) if total > 0 else 0
+                self._executer_js(
+                    "__got_on_update_status",
+                    {
+                        "ok": True,
+                        "etape": "telechargement",
+                        "pct": pct,
+                        "message": f"Téléchargement de la mise à jour {info.get('version', '')}… {pct} %",
+                    },
+                )
+
+            ok, msg = telecharger_et_preparer_maj(info, callback_progres=_progres)
+            self._maj_en_cours = False
+            self._executer_js(
+                "__got_on_update_status",
+                {"ok": ok, "etape": "pret" if ok else "erreur", "message": msg},
+            )
+            if ok and getattr(sys, "frozen", False):
+                time.sleep(0.6)
+                self.fenetre_fermer()
+
+        threading.Thread(target=_tache, daemon=True).start()
+        return True

@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Launcher G.O.T — Arma 3</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="theme-acier">
+  <div class="app-shell">
+    <!-- Barre de titre intégrée (mode frameless) -->
+    <header class="winbar pywebview-drag-region">
+      <div class="winbar-left">
+        <span class="winbar-mark"></span>
+        <span class="winbar-title">G.O.T · LAUNCHER ARMA 3</span>
+      </div>
+      <div class="winbar-controls">
+        <button type="button" class="win-btn" onclick="winMinimiser()" title="Réduire">&#x2212;</button>
+        <button type="button" class="win-btn" id="win-btn-max" onclick="winAgrandir()" title="Agrandir">&#x25A1;</button>
+        <button type="button" class="win-btn win-close" onclick="winFermer()" title="Fermer">&#x2715;</button>
+      </div>
+    </header>
+
+    <!-- Bannière interactive de mise à jour en direct -->
+    <div class="update-banner" id="update-banner" onclick="installerMajLauncher()" style="display:none;">
+      <span id="update-banner-text">Nouvelle mise à jour disponible — cliquer pour installer et redémarrer.</span>
+      <span class="update-banner-cta" id="update-banner-cta">Mettre à jour</span>
+    </div>
+
+    <div class="app-body">
+      <!-- Barre latérale gauche -->
+      <aside class="sidebar">
+        <div class="brand">
+          <div class="brand-badge"><div class="brand-badge-inner">GOT</div></div>
+          <div class="brand-txt">
+            <strong>Launcher</strong>
+            <span><span id="app-version">v3.2.0-web</span> · Arma 3</span>
+          </div>
+        </div>
+
+        <nav class="nav">
+          <div class="nav-item active" data-tab="serveur" onclick="switchTab('serveur', this)">
+            <span>Serveurs</span>
+            <span class="nav-tag" id="nav-srv-tag">…</span>
+          </div>
+          <div class="nav-item" data-tab="mods" onclick="switchTab('mods', this)">
+            <span>Mods &amp; Presets</span>
+            <span class="nav-tag" id="nav-mods-tag">0</span>
+          </div>
+          <div class="nav-item" data-tab="params" onclick="switchTab('params', this)">
+            <span>Paramètres</span>
+            <span class="nav-tag">CFG</span>
+          </div>
+        </nav>
+
+        <div class="play-zone">
+          <div class="play-meta">
+            <span id="play-srv-name">Serveur G.O.T</span>
+          </div>
+          <button class="btn-play" id="btn-rejoindre" onclick="actionPrincipale()" disabled>HORS LIGNE</button>
+          <button class="btn-play-sub" id="btn-solo" onclick="lancerSolo()">Lancer Solo / Éditeur</button>
+        </div>
+      </aside>
+
+      <!-- Zone principale -->
+      <main class="main">
+        <!-- ONGLET SERVEURS -->
+        <section class="tab-pane active" id="tab-serveur">
+          <div class="sec-head">
+            <h2>Serveurs <span>G.O.T</span></h2>
+          </div>
+
+          <!-- Bannière d'activation de l'appareil (masquée une fois activé) -->
+          <div class="activation-banner" id="activation-banner" style="display:none;">
+            <div style="min-width:0;">
+              <strong id="activation-title">Appareil non activé</strong>
+              <p id="activation-desc">Cet ordinateur doit être validé avant de pouvoir rejoindre les serveurs G.O.T.</p>
+            </div>
+            <div style="display:flex;align-items:center;gap:10px;flex-shrink:0;">
+              <span class="badge badge-dim" id="activation-code">#----</span>
+              <button type="button" class="btn-flat btn-accent" id="btn-demander-activation" onclick="demanderActivation()">Demander l’activation</button>
+            </div>
+          </div>
+
+          <div class="srv-selector-bar" id="srv-selector-bar" style="display:none;"></div>
+
+          <div class="hero-server" id="hero-server">
+            <div style="min-width:0;">
+              <h3 id="srv-nom">Interrogation du serveur…</h3>
+              <p id="srv-meta">En attente du statut…</p>
+            </div>
+            <div class="hero-actions">
+              <span class="badge badge-dim" id="srv-badge">…</span>
+              <button class="btn-flat btn-icon" onclick="rafraichirServeur()" title="Actualiser le statut serveur">&#x21BB;</button>
+            </div>
+          </div>
+
+          <div class="srv-grid">
+            <div class="panel">
+              <h4>
+                <span>Mods requis par le serveur</span>
+                <span id="srv-mods-summary" style="color:var(--text-dim)">—</span>
+              </h4>
+              <div class="panel-scroll" id="srv-mods-list">
+                <div class="empty-msg">En attente de la liste des mods du serveur…</div>
+              </div>
+            </div>
+
+            <div class="panel">
+              <h4>
+                <span>Joueurs connectés</span>
+                <span id="srv-players-count" style="color:var(--text-dim)">0 / 0</span>
+              </h4>
+              <div class="panel-scroll" id="srv-players-list">
+                <div class="empty-msg">Aucun joueur détecté.</div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ONGLET MODS & PRESETS -->
+        <section class="tab-pane" id="tab-mods">
+          <div class="sec-head">
+            <h2>Mods <span>&amp; Presets</span></h2>
+            <small id="mods-summary">Chargement de l'inventaire Workshop…</small>
+          </div>
+
+          <div class="toolbar">
+            <div class="seg-group">
+              <button class="seg-btn active" id="seg-perso" onclick="changerTypePreset('perso')">Perso</button>
+              <button class="seg-btn" id="seg-missions" onclick="changerTypePreset('missions')">Missions</button>
+            </div>
+            <select class="select-box" id="preset-select" onchange="chargerPresetSelectionne()">
+              <option value="">— Choisir un preset —</option>
+            </select>
+            <button class="btn-flat" id="btn-preset-save" onclick="ouvrirModalPreset()" title="Enregistrer la sélection actuelle dans un preset personnel">Enregistrer</button>
+            <button class="btn-flat danger" id="btn-preset-del" onclick="supprimerPresetSelectionne()" title="Supprimer le preset sélectionné">Suppr.</button>
+            <input class="input-box" id="mod-search" type="text" placeholder="Filtrer par nom ou ID Workshop…" oninput="filtrerMods()">
+            <button class="btn-flat btn-icon" id="btn-verif-maj" onclick="verifierMajTous()" title="Vérifier les mises à jour Workshop (cooldown 30 min)">&#x21BB;</button>
+          </div>
+
+          <div class="mod-header">
+            <div>☑</div>
+            <div>Nom du mod</div>
+            <div>ID Workshop</div>
+            <div>Taille</div>
+            <div>État Steam</div>
+          </div>
+
+          <div class="mod-list" id="mod-list">
+            <div class="empty-msg">Scan des mods Workshop locaux…</div>
+          </div>
+        </section>
+
+        <!-- ONGLET PARAMÈTRES -->
+        <section class="tab-pane" id="tab-params">
+          <div class="sec-head">
+            <h2>Paramètres <span>avancés</span></h2>
+            <small>Options appliquées immédiatement à la sauvegarde</small>
+          </div>
+
+          <div class="params-scroll">
+            <div class="panel">
+              <h4><span>Exécution Arma 3</span></h4>
+
+              <div class="field-row" title="Nom du profil Arma 3 passé via -name=. Laisser par défaut pour utiliser le profil actif du jeu.">
+                <label>Profil Arma 3</label>
+                <select class="select-box" id="cfg-profil" style="max-width:none;"></select>
+              </div>
+
+              <div class="field-row" title="Allocateur mémoire passé via -malloc=. mimalloc est installé et mis à jour automatiquement depuis GitHub (GoldJohnKing/mimalloc).">
+                <label>Allocateur mémoire (-malloc)</label>
+                <div class="field-inline">
+                  <select class="select-box" id="cfg-malloc" style="flex:1;max-width:none;"></select>
+                  <button class="btn-flat" id="btn-mimalloc" onclick="installerMimalloc()" title="Télécharger ou mettre à jour mimalloc_*.dll dans Arma 3\Dll\">Installer / MàJ</button>
+                </div>
+              </div>
+
+              <div class="field-row" title="Nombre de cœurs physiques passés via -cpuCount=. Mettre 0 pour laisser Arma 3 gérer automatiquement (désactive -enableHT si > 0).">
+                <label>Nombre de cœurs (-cpuCount, 0 = auto)</label>
+                <input class="input-box" type="number" min="0" max="64" id="cfg-cpu">
+              </div>
+
+              <div class="field-row" title="Arguments supplémentaires transmis tels quels à arma3_x64.exe (ex. -skipIntro -noLogs). Attention : -cpuAffinity désactive automatiquement -enableHT.">
+                <label>Arguments personnalisés</label>
+                <input class="input-box" type="text" id="cfg-args-perso" placeholder="Ex. -noLogs -maxMem=16384">
+              </div>
+
+              <label class="check-row" title="Empêche Arma 3 de se mettre en pause lorsque la fenêtre perd le focus (Alt-Tab).">
+                <span class="lbl"><input type="checkbox" id="cfg-no-pause"> -noPause (pas de pause en Alt-Tab)</span>
+                <span class="hint-tag">DEF</span>
+              </label>
+
+              <label class="check-row" title="Force le lancement d'Arma 3 en mode fenêtré.">
+                <span class="lbl"><input type="checkbox" id="cfg-window"> -window (mode fenêtré)</span>
+              </label>
+
+              <label class="check-row" title="Active les grandes pages mémoire (2 Mo) pour limiter les micro-saccades. Prérequis Windows : privilège 'Lock pages in memory' dans gpedit.msc (sinon ignoré silencieusement par Arma 3).">
+                <span class="lbl"><input type="checkbox" id="cfg-huge-pages"> -hugePages (grandes pages 2 Mo)</span>
+                <span class="hint-tag">WIN</span>
+              </label>
+
+              <label class="check-row" title="Active l'Hyper-Threading/SMT (-enableHT). Désactivé automatiquement si -cpuCount > 0 ou -cpuAffinity est utilisé. Sur les CPU à plus de 8 cœurs physiques, tester avec et sans.">
+                <span class="lbl"><input type="checkbox" id="cfg-enable-ht"> -enableHT (Hyper-Threading / SMT)</span>
+                <span class="hint-tag">&gt;8 CŒURS</span>
+              </label>
+            </div>
+
+            <div class="panel">
+              <h4><span>Apparence, Réseau &amp; Maintenance</span></h4>
+
+              <div class="field-row" title="Palette visuelle sobre du launcher (appliquée immédiatement et mémorisée).">
+                <label>Thème visuel</label>
+                <select class="select-box" id="cfg-theme" style="max-width:none;" onchange="appliquerThemeLive(this.value)"></select>
+              </div>
+
+              <div class="field-row" title="Action effectuée par le launcher juste après le démarrage réussi d'Arma 3.">
+                <label>Comportement après lancement</label>
+                <select class="select-box" id="cfg-apres" style="max-width:none;">
+                  <option value="garder">Garder le launcher ouvert</option>
+                  <option value="reduire">Réduire le launcher</option>
+                  <option value="fermer">Fermer le launcher</option>
+                </select>
+              </div>
+
+              <label class="check-row" title="Joue un bip discret lorsqu'un serveur G.O.T passe de hors ligne à prêt (jamais au premier chargement).">
+                <span class="lbl"><input type="checkbox" id="cfg-notif"> Notification sonore serveur prêt</span>
+              </label>
+
+              <div class="field-row" style="margin-top:8px;" title="Chemin complet vers arma3_x64.exe (laisser vide pour détection automatique Steam).">
+                <label>Exécutable Arma 3</label>
+                <div class="field-inline">
+                  <input class="input-box" type="text" id="cfg-exe" placeholder="Détection automatique Steam">
+                  <button class="btn-flat" onclick="parcourirExe()">Parcourir</button>
+                </div>
+              </div>
+
+              <div class="field-row" title="Adresse de repli utilisée si l'API distante ne fournit pas l'hôte du serveur.">
+                <label>Hôte de repli</label>
+                <input class="input-box" type="text" id="cfg-hote" placeholder="127.0.0.1">
+              </div>
+
+              <div class="field-row" title="URL de l'API de statut des serveurs G.O.T.">
+                <label>URL statut distant</label>
+                <input class="input-box" type="text" id="cfg-url-statut">
+              </div>
+
+              <div class="field-row" title="Serveur affiché en priorité si plusieurs instances sont actives.">
+                <label>Serveur par défaut</label>
+                <select class="select-box" id="cfg-srv-def" style="max-width:none;">
+                  <option value="">Auto (selon statut en ligne)</option>
+                  <option value="dev">dev</option>
+                  <option value="milsim">milsim</option>
+                  <option value="liberation">liberation</option>
+                </select>
+              </div>
+
+              <div class="field-inline" style="margin-top:10px;flex-wrap:wrap;">
+                <button class="btn-flat primary" onclick="sauvegarderParams()">Enregistrer les paramètres</button>
+                <button class="btn-flat" onclick="ouvrirRptClient()">Logs RPT</button>
+                <button class="btn-flat" onclick="ouvrirChangelog()">Changelog</button>
+                <button class="btn-flat" onclick="verifierMajLauncher()">Vérifier MàJ</button>
+                <button class="btn-flat" onclick="ouvrirGithub()" title="Ouvrir le dépôt GitHub public (code source et mises à jour)">Code GitHub</button>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <footer class="statusbar">
+      <div class="statusbar-left">
+        <div class="titlebar-diamond" id="ws-diamond"></div>
+        <span id="status-text"><strong>●</strong> Initialisation…</span>
+      </div>
+      <div class="statusbar-right">
+        <span id="steam-badge">Steam : vérification…</span>
+      </div>
+    </footer>
+  </div>
+
+  <!-- Modale création preset personnel -->
+  <div class="modal-backdrop" id="modal-preset">
+    <div class="modal-box">
+      <h3>Enregistrer un preset personnel</h3>
+      <div class="field-row">
+        <label>Nom du preset</label>
+        <input class="input-box" type="text" id="modal-preset-nom" placeholder="Ex. Test Zeus Minimal">
+      </div>
+      <div style="font-size:11px;color:var(--text-dim);" id="modal-preset-info">0 mod(s) sélectionné(s).</div>
+      <div class="modal-actions">
+        <button class="btn-flat" onclick="fermerModalPreset()">Annuler</button>
+        <button class="btn-flat primary" onclick="validerModalPreset()">Enregistrer</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modale Journal des modifications (Changelog) -->
+  <div class="modal-backdrop" id="modal-changelog" onclick="if (event.target === this) fermerChangelog()">
+    <div class="modal-box modal-wide">
+      <h3>Journal des modifications</h3>
+      <div class="changelog-content" id="changelog-content">Chargement…</div>
+      <div class="modal-actions">
+        <button class="btn-flat primary" onclick="fermerChangelog()">Fermer</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+  <script src="app.js"></script>
+</body>
+</html>
