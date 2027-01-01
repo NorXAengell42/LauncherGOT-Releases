@@ -38,7 +38,7 @@
           <img src="assets/got_logo.png" alt="G.O.T" class="brand-logo">
           <div class="brand-txt">
             <strong>Launcher</strong>
-            <span><span id="app-version">v3.2.14-web</span> · Arma 3</span>
+            <span><span id="app-version">v3.2.15-web</span> · Arma 3</span>
           </div>
         </div>
 
@@ -326,7 +326,6 @@
       <div class="guide-list" id="guide-mods-list"></div>
 
       <div class="modal-actions">
-        <button type="button" class="btn-flat" onclick="ouvrirTelechargementsSteam()">Téléchargements Steam</button>
         <button type="button" class="btn-flat" onclick="fermerModalModsManquants()">Fermer</button>
       </div>
     </div>
@@ -339,6 +338,34 @@
       <div class="changelog-content" id="changelog-content">Chargement…</div>
       <div class="modal-actions">
         <button class="btn-flat primary" onclick="fermerChangelog()">Fermer</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Écran de verrouillage total tant que l'appareil n'est pas validé -->
+  <div class="activation-lock-overlay" id="activation-lock-overlay" style="display:none;">
+    <div class="activation-lock-card" id="activation-lock-card">
+      <div class="activation-lock-header">
+        <img src="assets/got_logo.png" alt="G.O.T" class="activation-lock-logo">
+        <div>
+          <h2 id="activation-lock-title">Activation requise</h2>
+          <p class="activation-lock-sub" id="activation-lock-sub">Groupe d’Opération Terrestre · Vérification d’accès</p>
+        </div>
+        <span class="badge badge-dim activation-lock-code" id="activation-lock-code">#----</span>
+      </div>
+
+      <p class="activation-lock-desc" id="activation-lock-desc">
+        Cet appareil doit être validé par un administrateur avant de pouvoir utiliser le launcher. Sélectionne ton profil Arma 3 ci-dessous puis envoie ta demande.
+      </p>
+
+      <div class="activation-lock-profile-row" id="activation-lock-profile-row">
+        <label for="activation-lock-profil-select">Profil Arma 3 transmis au staff</label>
+        <select class="select-box" id="activation-lock-profil-select" style="max-width:none;"></select>
+        <span class="activation-lock-hint">Seul le nom de ce profil Arma 3 et le code d’appareil ci-dessus sont envoyés. Si tu veux changer de pseudo, crée d’abord le profil dans Arma 3.</span>
+      </div>
+
+      <div class="activation-lock-actions">
+        <button type="button" class="btn-flat btn-accent activation-lock-btn" id="btn-lock-demander-activation" onclick="validerActivationDepuisLock()">Demander l’activation</button>
       </div>
     </div>
   </div>

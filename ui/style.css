@@ -1157,6 +1157,122 @@ html, body {
   color: #0b0c0e;
 }
 
+/* Écran de verrouillage total tant que l'appareil n'est pas validé */
+.activation-lock-overlay {
+  position: fixed;
+  top: 32px;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 950;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(10, 12, 16, 0.96);
+  backdrop-filter: blur(8px);
+}
+.activation-lock-card {
+  width: 100%;
+  max-width: 560px;
+  padding: 28px 30px;
+  background: linear-gradient(180deg, rgba(28, 33, 40, 0.98), rgba(16, 19, 24, 0.99));
+  border: 2px solid rgba(220, 108, 98, 0.65);
+  border-top: 5px solid #dc6c62;
+  box-shadow: 0 22px 60px rgba(0, 0, 0, 0.72);
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.activation-lock-card.pending {
+  border-color: rgba(212, 170, 74, 0.72);
+  border-top-color: #d4aa4a;
+}
+.activation-lock-card.denied {
+  border-color: rgba(220, 82, 74, 0.82);
+  border-top-color: #dc524a;
+}
+.activation-lock-card.banned {
+  border-color: rgba(255, 77, 77, 0.9);
+  border-top-color: #ff4d4d;
+}
+.activation-lock-header {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.activation-lock-logo {
+  width: 48px;
+  height: 48px;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+.activation-lock-header > div {
+  flex: 1;
+  min-width: 0;
+}
+.activation-lock-header h2 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #fff;
+}
+.activation-lock-sub {
+  margin: 3px 0 0;
+  font-size: 11.5px;
+  color: var(--text-dim);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.activation-lock-code {
+  font-size: 13px;
+  font-weight: 800;
+  padding: 6px 12px;
+  letter-spacing: 0.08em;
+  flex-shrink: 0;
+}
+.activation-lock-desc {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: #d5dbe2;
+}
+.activation-lock-profile-row {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 14px 16px;
+  background: rgba(12, 14, 18, 0.72);
+  border: 1px solid var(--border);
+}
+.activation-lock-profile-row label {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
+.activation-lock-hint {
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--text-dim);
+}
+.activation-lock-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+.activation-lock-btn {
+  width: 100%;
+  padding: 13px 22px;
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
 /* Liens discrets de la barre de statut (Changelog & GitHub) */
 .status-link {
   background: transparent;

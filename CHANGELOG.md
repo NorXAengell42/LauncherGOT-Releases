@@ -4,6 +4,17 @@ Retrouvez ici, de façon claire et concise, l'évolution du **Launcher G.O.T**.
 
 ---
 
+## v3.2.15-web — 1er janvier 2027
+*Verrouillage total avant validation, interface épurée et renommage propre des serveurs.*
+
+### Améliorations
+- **Verrouillage avant activation (`ui/index.html`, `ui/style.css`, `ui/app.js`, `pont_ui.py`)** : tant que l'appareil n'est pas validé par un administrateur, un écran bloquant recouvre le launcher et intègre le sélecteur de profil Arma 3 pour soumettre la demande. Déverrouillage automatique en direct via WebSocket dès la validation.
+- **Bannière « Prochaine mission » masquée quand MilSim est en ligne (`pont_ui.py`, `ui/app.js`)** : évite les doublons lorsqu'un serveur MilSim est actif.
+- **Modale des mods manquants simplifiée (`ui/index.html`, `ui/app.js`)** : retrait du bouton *Téléchargements Steam*.
+- **Renommage des serveurs (`pont_ui.py`, `publication_statut.py`)** : libellés unifiés `G.O.T — MilSim`, `G.O.T — Libération` et `G.O.T — DEV`.
+
+---
+
 ## v3.2.14-web — 1er janvier 2027
 *Détection en direct de l'état réel de Steam.*
 

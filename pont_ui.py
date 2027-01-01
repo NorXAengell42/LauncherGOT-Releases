@@ -79,7 +79,7 @@ from themes_got import options_themes
 from verification_maj import lire_etat_maj_en_cache, verifier_maj_mods
 from verification_mod import verifier_integrite_mod
 
-VERSION_LAUNCHER = "v3.2.14-web"
+VERSION_LAUNCHER = "v3.2.15-web"
 LARGEUR_MIN_FENETRE = 940
 HAUTEUR_MIN_FENETRE = 600
 INTERVALLE_SECOURS_SEC = 8.0
@@ -648,11 +648,11 @@ class ApiLauncherGOT:
         sid = s.get("serveur_id", "")
         nom_defaut = "Serveur"
         if sid == "vps_liberation":
-            nom_defaut = "GOT Libération (Netcup)"
+            nom_defaut = "G.O.T — Libération"
         elif sid == "vps_milsim":
-            nom_defaut = "GOT MilSim (Netcup)"
+            nom_defaut = "G.O.T — MilSim"
         elif sid == "local":
-            nom_defaut = "GOT Dev (Local)"
+            nom_defaut = "G.O.T — DEV"
         return {
             "serveur_id": sid,
             "origine": s.get("origine", ""),
@@ -739,6 +739,10 @@ class ApiLauncherGOT:
                 ]
         etat_st = etat_steam()
         self._dernier_etat_steam = etat_st
+        milsim_en_ligne = any(
+            bool(s.get("en_ligne")) and str(s.get("serveur_id") or "") == "vps_milsim"
+            for s in resumes
+        )
         payload = {
             "statut": statut_actif,
             "serveurs": resumes,
@@ -753,7 +757,7 @@ class ApiLauncherGOT:
             "pret": pret,
             "steam_ok": etat_st == "actif",
             "steam_etat": etat_st,
-            "prochaine_mission": self._recuperer_resume_mission(),
+            "prochaine_mission": None if milsim_en_ligne else self._recuperer_resume_mission(),
         }
         self._executer_js("__got_on_serveur", payload)
 
@@ -1458,6 +1462,18 @@ class ApiLauncherGOT:
         return True
 
     def lancer_solo(self, ids_mods):
+        with self._verrou:
+            etat_act = dict(self._etat_activation)
+        if not (etat_act.get("statut") == "approuve" and etat_act.get("a_jeton")):
+            self._executer_js(
+                "__got_on_launch_result",
+                {
+                    "ok": False,
+                    "message": "Appareil non activé ou en attente de validation. Demande l’activation pour utiliser le launcher.",
+                },
+            )
+            return False
+
         def _tache():
             with self._verrou:
                 dossiers = [

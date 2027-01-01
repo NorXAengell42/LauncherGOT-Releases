@@ -141,6 +141,14 @@ async function initApp() {
     rendreListeMods();
     majBadgeSteam(data.steam_etat || data.steam_ok);
     majResumeMods();
+    if (bridge.obtenir_etat_activation) {
+      try {
+        const act = await bridge.obtenir_etat_activation();
+        if (act) state.activation = act;
+      } catch (_) {}
+    }
+    rendreBanniereActivation();
+    majBoutonRejoindre();
 
     if (data.dernier_preset_solo && state.presetsPerso[data.dernier_preset_solo]) {
       const sel = document.getElementById("preset-select");
@@ -212,12 +220,93 @@ function demarrerCooldownActivation(secondes) {
   rendreBanniereActivation();
 }
 
+function remplirSelectProfilActivation(sel) {
+  if (!sel) return;
+  const profils = Array.isArray(state.profilsArma) ? state.profilsArma.filter(Boolean) : [];
+  const actif = String((state.config && state.config.nom_profil_arma) || "").trim();
+  const precedent = String(sel.value || "").trim();
+  const options = profils.length ? [...profils] : [];
+  if (actif && !options.includes(actif)) options.unshift(actif);
+  if (!options.length) options.push("Joueur");
+  sel.innerHTML = options
+    .map((p) => `<option value="${esc(p)}">${esc(p)}</option>`)
+    .join("");
+  if (precedent && options.includes(precedent)) {
+    sel.value = precedent;
+  } else {
+    sel.value = actif && options.includes(actif) ? actif : options[0];
+  }
+}
+
+function rendreEcranVerrouillageActivation() {
+  const overlay = document.getElementById("activation-lock-overlay");
+  const card = document.getElementById("activation-lock-card");
+  const title = document.getElementById("activation-lock-title");
+  const desc = document.getElementById("activation-lock-desc");
+  const code = document.getElementById("activation-lock-code");
+  const sel = document.getElementById("activation-lock-profil-select");
+  const profileRow = document.getElementById("activation-lock-profile-row");
+  const btn = document.getElementById("btn-lock-demander-activation");
+  if (!overlay || !card || !title || !desc || !code || !btn) return;
+
+  const act = state.activation || {};
+  const st = act.statut || "en_verification";
+  code.textContent = act.empreinte_courte ? `#${act.empreinte_courte}` : "#----";
+
+  if (st === "approuve" && act.a_jeton) {
+    overlay.style.display = "none";
+    return;
+  }
+
+  overlay.style.display = "flex";
+  remplirSelectProfilActivation(sel);
+
+  const cd = secondesCooldownActivation();
+  if (st === "en_verification") {
+    card.className = "activation-lock-card pending";
+    title.textContent = "Vérification de l’accès…";
+    desc.textContent = "Connexion au serveur d’activation en cours. Patiente un instant.";
+    if (profileRow) profileRow.style.display = "none";
+    btn.textContent = "Vérification…";
+    btn.disabled = true;
+  } else if (st === "banni") {
+    card.className = "activation-lock-card banned";
+    title.textContent = "Appareil banni";
+    desc.textContent = "Cet appareil a été bloqué par un administrateur. Contacte le staff G.O.T si nécessaire.";
+    if (profileRow) profileRow.style.display = "none";
+    btn.textContent = "Accès bloqué";
+    btn.disabled = true;
+  } else if (st === "en_attente") {
+    card.className = "activation-lock-card pending";
+    title.textContent = "Activation en attente";
+    desc.textContent = "Ta demande a bien été envoyée. Le launcher se déverrouillera automatiquement dès validation par le staff.";
+    if (profileRow) profileRow.style.display = "";
+    btn.textContent = cd > 0 ? `Patienter (${cd} s)` : "Renvoyer la demande";
+    btn.disabled = cd > 0;
+  } else if (st === "revoque" || st === "refuse") {
+    card.className = "activation-lock-card denied";
+    title.textContent = st === "revoque" ? "Accès révoqué" : "Demande refusée";
+    desc.textContent = "Cet appareil n’est plus autorisé à utiliser le launcher. Sélectionne ton profil Arma 3 puis envoie une nouvelle demande.";
+    if (profileRow) profileRow.style.display = "";
+    btn.textContent = cd > 0 ? `Patienter (${cd} s)` : "Redemander l’activation";
+    btn.disabled = cd > 0;
+  } else {
+    card.className = "activation-lock-card";
+    title.textContent = "Activation requise";
+    desc.textContent = "Cet appareil doit être validé par un administrateur avant de pouvoir utiliser le launcher. Sélectionne ton profil Arma 3 ci-dessous puis envoie ta demande.";
+    if (profileRow) profileRow.style.display = "";
+    btn.textContent = cd > 0 ? `Patienter (${cd} s)` : "Demander l’activation";
+    btn.disabled = cd > 0;
+  }
+}
+
 function rendreBanniereActivation() {
   const banner = document.getElementById("activation-banner");
   const title = document.getElementById("activation-title");
   const desc = document.getElementById("activation-desc");
   const code = document.getElementById("activation-code");
   const btn = document.getElementById("btn-demander-activation");
+  rendreEcranVerrouillageActivation();
   if (!banner || !title || !desc || !code || !btn) return;
 
   const act = state.activation || {};
@@ -228,38 +317,13 @@ function rendreBanniereActivation() {
     banner.style.display = "none";
     return;
   }
-  if (st === "en_verification") {
-    banner.style.display = "none";
-    return;
-  }
+  banner.style.display = "none";
+}
 
-  const cd = secondesCooldownActivation();
-  banner.style.display = "flex";
-  if (st === "banni") {
-    banner.className = "activation-banner banned";
-    title.textContent = "Appareil banni";
-    desc.textContent = "Cet appareil a été bloqué par un administrateur. Contacte le staff G.O.T si nécessaire.";
-    btn.textContent = "Banni";
-    btn.disabled = true;
-  } else if (st === "en_attente") {
-    banner.className = "activation-banner pending";
-    title.textContent = "Activation en attente de validation";
-    desc.textContent = "Ta demande a été envoyée. Le launcher se débloquera automatiquement dès validation.";
-    btn.textContent = cd > 0 ? `Patienter (${cd} s)` : "Renvoyer";
-    btn.disabled = cd > 0;
-  } else if (st === "revoque" || st === "refuse") {
-    banner.className = "activation-banner denied";
-    title.textContent = st === "revoque" ? "Accès révoqué" : "Demande refusée";
-    desc.textContent = "Cet appareil n’est plus autorisé. Tu peux envoyer une nouvelle demande.";
-    btn.textContent = cd > 0 ? `Patienter (${cd} s)` : "Redemander l’activation";
-    btn.disabled = cd > 0;
-  } else {
-    banner.className = "activation-banner";
-    title.textContent = "Appareil non activé";
-    desc.textContent = "Cet ordinateur doit être validé par un administrateur avant de pouvoir rejoindre les serveurs G.O.T.";
-    btn.textContent = cd > 0 ? `Patienter (${cd} s)` : "Demander l’activation";
-    btn.disabled = cd > 0;
-  }
+async function validerActivationDepuisLock() {
+  const sel = document.getElementById("activation-lock-profil-select");
+  const profil = sel ? String(sel.value || "").trim() : "";
+  await envoyerDemandeActivation(profil);
 }
 
 async function demanderActivation() {
@@ -274,15 +338,7 @@ function ouvrirModalActivationProfil() {
   const modal = document.getElementById("modal-activation-profil");
   const sel = document.getElementById("modal-activation-profil-select");
   if (!modal || !sel) return;
-  const profils = Array.isArray(state.profilsArma) ? state.profilsArma.filter(Boolean) : [];
-  const actif = String((state.config && state.config.nom_profil_arma) || "").trim();
-  const options = profils.length ? [...profils] : [];
-  if (actif && !options.includes(actif)) options.unshift(actif);
-  if (!options.length) options.push("Joueur");
-  sel.innerHTML = options
-    .map((p) => `<option value="${esc(p)}">${esc(p)}</option>`)
-    .join("");
-  sel.value = actif && options.includes(actif) ? actif : options[0];
+  remplirSelectProfilActivation(sel);
   modal.classList.add("show");
 }
 
@@ -292,12 +348,18 @@ function fermerModalActivationProfil() {
 }
 
 async function validerActivationAvecProfil() {
-  const a = api();
-  if (!a || !a.demander_activation_appareil) return;
   const sel = document.getElementById("modal-activation-profil-select");
   const profil = sel ? String(sel.value || "").trim() : "";
   fermerModalActivationProfil();
-  const btn = document.getElementById("btn-demander-activation");
+  await envoyerDemandeActivation(profil);
+}
+
+async function envoyerDemandeActivation(profil) {
+  const a = api();
+  if (!a || !a.demander_activation_appareil) return;
+  if (state.activation && state.activation.statut === "banni") return;
+  if (secondesCooldownActivation() > 0) return;
+  const btn = document.getElementById("btn-lock-demander-activation");
   if (btn) btn.disabled = true;
   try {
     const res = await a.demander_activation_appareil(profil);
@@ -320,7 +382,7 @@ async function validerActivationAvecProfil() {
     }
   } catch (e) {
     showToast("Erreur lors de la demande d’activation.", "err");
-    if (btn) btn.disabled = false;
+    rendreBanniereActivation();
   }
 }
 
@@ -399,9 +461,10 @@ window.__got_on_serveur = function (payload) {
   navTag.className = "nav-tag " + (nbEnLigne > 0 ? "online" : "offline");
   if (diam) diam.className = "titlebar-diamond " + (nbEnLigne > 0 ? "online" : "offline");
 
+  const milsimEnLigne = state.serveursDistants.some((s) => s && s.en_ligne && s.serveur_id === "vps_milsim");
   rendreModsServeur();
   rendreJoueursServeur(st);
-  rendreBanniereMission(payload.prochaine_mission || null);
+  rendreBanniereMission(milsimEnLigne ? null : (payload.prochaine_mission || null));
   majBoutonRejoindre();
   if (typeof payload.steam_etat === "string") majBadgeSteam(payload.steam_etat);
   else if (typeof payload.steam_ok === "boolean") majBadgeSteam(payload.steam_ok);
@@ -907,11 +970,6 @@ async function guideOuvrirMod(id) {
   const it = (state.guideMods.items || []).find((x) => x.id === propre);
   await ouvrirModSteam(propre);
   setStatus(`Fiche Steam ouverte : ${it ? it.nom : propre}`, "warn");
-}
-
-async function ouvrirTelechargementsSteam() {
-  const bridge = api();
-  if (bridge) await bridge.ouvrir_telechargements_steam();
 }
 
 /* ==================== ONGLET MODS & PRESETS ==================== */

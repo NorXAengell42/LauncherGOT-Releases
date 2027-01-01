@@ -39,9 +39,9 @@ CORRESPONDANCE_NOM_PROFIL = {
 }
 
 LIBELLES_PROFILS = {
-    "dev": "GOT Dev (Local)",
-    "milsim": "GOT MilSim (Local)",
-    "liberation": "GOT Libération (Local)",
+    "dev": "G.O.T — DEV",
+    "milsim": "G.O.T — MilSim",
+    "liberation": "G.O.T — Libération",
 }
 
 
