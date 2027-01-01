@@ -17,6 +17,7 @@ import sys
 DOSSIER_LAUNCHER = os.path.dirname(os.path.abspath(__file__))
 CHEMIN_MAIN = os.path.join(DOSSIER_LAUNCHER, "main.py")
 CHEMIN_CHANGELOG = os.path.join(DOSSIER_LAUNCHER, "CHANGELOG.md")
+CHEMIN_ICONE = os.path.join(DOSSIER_LAUNCHER, "ui", "assets", "got_logo.ico")
 CHEMIN_EXE = os.path.join(DOSSIER_LAUNCHER, "dist", "LauncherGOT.exe")
 CHEMIN_SHA256 = CHEMIN_EXE + ".sha256"
 
@@ -58,6 +59,8 @@ def construire_exe():
         "--add-data",
         f"{os.path.join(DOSSIER_LAUNCHER, 'ui')};ui",
     ]
+    if os.path.isfile(CHEMIN_ICONE):
+        commande.extend(["--icon", CHEMIN_ICONE])
     if os.path.isfile(CHEMIN_CHANGELOG):
         commande.extend(["--add-data", f"{CHEMIN_CHANGELOG};."])
     commande.extend([

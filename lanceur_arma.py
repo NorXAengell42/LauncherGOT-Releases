@@ -161,6 +161,14 @@ def ouvrir_telechargements_steam():
     return _ouvrir_url_steam("steam://open/downloads")
 
 
+def valider_fichiers_steam(app_id="107410"):
+    """Lance la vérification officielle d'intégrité Steam pour Arma 3 (rafraîchit aussi le Workshop)."""
+    app_str = str(app_id or "107410").strip()
+    if not app_str.isdigit():
+        return False, "AppID Steam invalide."
+    return _ouvrir_url_steam(f"steam://validate/{app_str}")
+
+
 def ouvrir_dossier_mod(chemin_dossier):
     """Ouvre le dossier du mod dans l'explorateur Windows."""
     if not chemin_dossier or not os.path.isdir(chemin_dossier):

@@ -4,6 +4,45 @@ Retrouvez ici, de façon claire et concise, l'évolution du **Launcher G.O.T**.
 
 ---
 
+## v3.2.11-web — 1er janvier 2027
+*Fiabilisation de la vérification de version des mods Workshop via Steamworks et manifeste serveur.*
+
+### Correctifs
+- **Vérification groupée via Steamworks (`steamworks_ugc.py` / `manifeste.py`)** : ajout de `obtenir_etats_mods_via_steamworks` qui interroge tous les mods requis en une seule initialisation SteamAPI, éliminant les faux blocages de mise à jour dus à un fichier `appworkshop_107410.acf` désynchronisé lors du lancement (`rejoindre_serveur()`).
+- **Horodatage minimal publié par le serveur (`publication_statut.py`)** : `charger_manifeste_profil_serveur` renseigne désormais `timeupdated_min` à partir du `appworkshop_107410.acf` local du serveur, comparé côté client avec `max(tu_local, timestamp_steam)` (repli ACF conservé si Steamworks est indisponible).
+
+### Interface
+- **Identité visuelle G.O.T** : intégration du logo officiel G.O.T détouré à fond transparent (`got_logo.png` dans la barre de titre et la barre latérale, `got_logo.ico` pour la fenêtre, la barre des tâches et l'exécutable `LauncherGOT.exe`).
+
+---
+
+## v3.2.10-web — 1er janvier 2027
+*Diagnostic enrichi via Steamworks (`ISteamUGC::GetItemState`), date de MAJ lisible et version du mod.*
+
+### Améliorations
+- **État exact même pour les mods privés ou non listés** : `verification_mod.py` interroge désormais directement le client Steam via `steamworks_ugc.obtenir_etat_mod_via_steamworks` (`ISteamUGC::GetItemState` + `GetItemInstallInfo`) et affiche clairement *« À jour selon Steam »* ou *« Mise à jour requise selon Steam »*, sans faux avertissement lorsque l'API publique ne liste pas le mod.
+- **Date de mise à jour & version du mod lisibles** : affichage de la date de dernière mise à jour (`JJ/MM/AAAA à HH:MM`) à côté du manifeste ainsi que du champ `version` lu depuis `mod.cpp` / `meta.cpp` lorsqu'il est renseigné.
+
+---
+
+## v3.2.9-web — 1er janvier 2027
+*Réparation / retéléchargement direct par mod via Steamworks UGC (comme le launcher officiel Arma 3).*
+
+### Correctifs
+- **Retéléchargement direct d'un mod sans redirection web (`Réparer`)** : ajout du module `steamworks_ugc.py` qui appelle directement `ISteamUGC::DownloadItem` via `steam_api64.dll` (fournie avec Arma 3). Force Steam à récupérer immédiatement le nouveau manifeste / retélécharger le mod ciblé sans ouvrir la page du mod ni lancer de `steam://validate/107410` global.
+- **Suivi en direct & rafraîchissement automatique** : progression en pourcentage dans la barre de statut, libération systématique de `SteamAPI_Shutdown()` et relance automatique de la vérification d'intégrité dès que le téléchargement se termine.
+
+---
+
+## v3.2.8-web — 1er janvier 2027
+*Vérification d'intégrité et réparation Steam par mod dans « Mods & Presets ».*
+
+### Améliorations
+- **Diagnostic complet d'un mod (`Vérifier`)** : nouveau module `verification_mod.py` qui contrôle le dossier local, les fichiers `meta.cpp` / `mod.cpp`, les `.pbo` (dont la détection des `.pbo` vides), la présence des signatures `.bisign`, la cohérence taille disque vs `appworkshop_107410.acf`, le décalage `manifest` / `latest_manifest` et l'API Steam Workshop. Affichage inline détaillé dans l'accordéon du mod.
+- **Réparation guidée Steam (`Réparer`)** : déclenche la validation officielle Steam (`steam://validate/107410`) avec ouverture des téléchargements Steam (ou de la fiche Workshop si le mod est absent localement) et active la surveillance locale conditionnelle pour rafraîchir automatiquement l'état du launcher dès la fin du téléchargement.
+
+---
+
 ## v3.2.7-web — 31 décembre 2026
 *Correctif réel du déplacement/redimensionnement sans bordure et presets G.O.T intégrés (Zeus inclus dans le noyau).*
 

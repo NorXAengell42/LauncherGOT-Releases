@@ -9,6 +9,9 @@ const state = {
   modsById: {},
   selectedModId: null,
   modDetailsCache: {},
+  modDiagById: {},
+  modDiagLoading: {},
+  modRepairLoading: {},
   checkedIds: new Set(),
   presetsPerso: {},
   presetsMissions: [],
@@ -1099,6 +1102,35 @@ function rendreAccordéon(m) {
     `ID : ${m.id} · Auteur : ${det.auteur || "…"} · ${det.nb_pbo ?? "?"} PBO` +
     (det.maj_le ? ` · MàJ locale : ${det.maj_le}` : "");
 
+  const diagEnCours = Boolean(state.modDiagLoading[m.id]);
+  const diag = state.modDiagById[m.id] || null;
+  let diagHtml = "";
+  if (diagEnCours) {
+    diagHtml = `<div class="mod-diag diag-loading">Vérification de l’intégrité et de Steam Workshop en cours…</div>`;
+  } else if (diag && diag.ok) {
+    const clsGlobal =
+      diag.statut_global === "erreur"
+        ? "diag-err"
+        : diag.statut_global === "avertissement"
+          ? "diag-warn"
+          : "diag-ok";
+    const lignes = (diag.controles || [])
+      .map((c) => {
+        const icone = c.etat === "err" ? "✕" : c.etat === "warn" ? "!" : "✓";
+        const cls = c.etat === "err" ? "diag-err" : c.etat === "warn" ? "diag-warn" : "diag-ok";
+        return `<div class="mod-diag-item"><span class="diag-mark ${cls}">${icone}</span><strong>${esc(c.label)}</strong><span>${esc(c.detail)}</span></div>`;
+      })
+      .join("");
+    diagHtml = `
+      <div class="mod-diag ${clsGlobal}">
+        <div class="mod-diag-head">${esc(diag.resume || "Diagnostic terminé")}</div>
+        <div class="mod-diag-list">${lignes}</div>
+      </div>
+    `;
+  }
+  const repairEnCours = Boolean(state.modRepairLoading[m.id]);
+  const btnRepCls = diag && diag.reparation_recommandee ? "btn-flat btn-accent" : "btn-flat";
+
   return `
     <div class="accordion">
       <div class="mod-thumb">${thumbHtml}</div>
@@ -1109,10 +1141,13 @@ function rendreAccordéon(m) {
         <div class="acc-deps">${depsHtml}</div>
         <div class="acc-actions">
           <button class="btn-flat primary" onclick="toggleCheckMod('${esc(m.id)}', event)">${estCoche ? "Décocher" : "Cocher"}</button>
+          <button class="btn-flat" onclick="verifierMod('${esc(m.id)}')" ${diagEnCours ? "disabled" : ""} title="Vérifier les PBO, signatures, taille disque, manifeste ACF et l’API Steam Workshop">Vérifier</button>
+          <button class="${btnRepCls}" onclick="reparerMod('${esc(m.id)}')" ${repairEnCours ? "disabled" : ""} title="Retélécharger / réparer ce mod directement via Steamworks (sans ouvrir la page du mod)">${repairEnCours ? "Réparation…" : "Réparer"}</button>
           <button class="btn-flat" onclick="ouvrirModSteam('${esc(m.id)}')">Ouvrir dans Steam</button>
           <button class="btn-flat" onclick="copierLienMod('${esc(m.id)}')">Copier le lien</button>
           <button class="btn-flat" onclick="ouvrirDossierMod('${esc(m.id)}')">Ouvrir dossier</button>
         </div>
+        ${diagHtml}
       </div>
     </div>
   `;
@@ -1191,6 +1226,90 @@ async function ouvrirDossierMod(id) {
   const bridge = api();
   if (bridge) await bridge.ouvrir_dossier_mod(id);
 }
+
+async function verifierMod(id) {
+  const bridge = api();
+  if (!bridge || !bridge.verifier_mod) return;
+  state.modDiagLoading[id] = true;
+  state.selectedModId = id;
+  setStatus(`Vérification du mod ${id}…`);
+  rendreListeMods();
+  const res = await bridge.verifier_mod(id);
+  if (res && res.ok === false) {
+    state.modDiagLoading[id] = false;
+    showToast(res.message || "Impossible de vérifier ce mod.", "err");
+    rendreListeMods();
+  }
+}
+
+window.__got_on_mod_diag = function (diag) {
+  if (!diag || !diag.id) return;
+  const id = String(diag.id);
+  state.modDiagLoading[id] = false;
+  state.modDiagById[id] = diag;
+  if (diag.etat_maj && diag.etat_maj !== "inconnu" && state.modsById[id]) {
+    state.modsById[id].etat_maj = diag.etat_maj;
+  }
+  const typeToast =
+    diag.statut_global === "erreur"
+      ? "err"
+      : diag.statut_global === "avertissement"
+        ? "warn"
+        : "ok";
+  showToast(diag.resume || "Vérification terminée.", typeToast);
+  setStatus(diag.resume || "Vérification terminée.", typeToast);
+  rendreListeMods();
+};
+
+async function reparerMod(id) {
+  const bridge = api();
+  if (!bridge || !bridge.reparer_mod) return;
+  state.modRepairLoading[id] = true;
+  state.selectedModId = id;
+  setStatus(`Retéléchargement Steamworks demandé pour le mod ${id}…`);
+  rendreListeMods();
+  const res = await bridge.reparer_mod(id);
+  if (res && res.ok === false) {
+    state.modRepairLoading[id] = false;
+    showToast(res.message || "Impossible de lancer la réparation Steamworks.", "err");
+    setStatus(res.message || "Échec du lancement de la réparation Steamworks.", "err");
+    rendreListeMods();
+  }
+}
+
+window.__got_on_mod_reparation = function (res) {
+  if (!res || !res.id) return;
+  const id = String(res.id);
+  if (res.statut === "en_cours" && res.octets_total > 0) {
+    const pct = Math.min(100, Math.round((res.octets_recus / res.octets_total) * 100));
+    setStatus(`Téléchargement Steam du mod ${id} : ${pct} %…`);
+    return;
+  }
+  state.modRepairLoading[id] = false;
+  if (res.ok) {
+    const typeToast = res.statut === "termine" ? "ok" : "warn";
+    showToast(res.message || "Mod mis en file Steam.", typeToast);
+    setStatus(res.message || "Mod mis en file Steam.", typeToast);
+    if (res.statut === "termine") {
+      verifierMod(id);
+      return;
+    }
+  } else {
+    showToast(res.message || "Échec de la réparation Steamworks.", "err");
+    setStatus(res.message || "Échec de la réparation Steamworks.", "err");
+  }
+  rendreListeMods();
+};
+
+window.__got_on_mods_locaux_maj = function (mods) {
+  if (!Array.isArray(mods)) return;
+  state.mods = mods;
+  state.modsById = {};
+  for (const m of mods) state.modsById[m.id] = m;
+  const tag = document.getElementById("nav-mods-tag");
+  if (tag) tag.textContent = String(mods.length);
+  rendreListeMods();
+};
 
 /* ==================== ONGLET PARAMÈTRES ==================== */
 

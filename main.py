@@ -96,7 +96,12 @@ def main():
     fenetre.events.closed += api.fermer
 
     # Force WebView2 (Edge Chromium) sous Windows pour le support complet clip-path CSS
-    webview.start(gui="edgechromium", debug=False)
+    chemin_icone = _chemin_ressource(os.path.join("ui", "assets", "got_logo.ico"))
+    webview.start(
+        gui="edgechromium",
+        debug=False,
+        icon=chemin_icone if os.path.isfile(chemin_icone) else None,
+    )
 
 
 if __name__ == "__main__":

@@ -15,6 +15,11 @@ import urllib.error
 import urllib.request
 
 from crypto_connexion import charger_cle_connexion, chiffrer_connexion
+from detection_steam import (
+    lire_etat_acf_workshop,
+    trouver_bibliotheques_steam,
+    trouver_workshop_arma3,
+)
 
 DOSSIER_LAUNCHER = os.path.dirname(os.path.abspath(__file__))
 CHEMIN_ENV_LOCAL = os.path.join(DOSSIER_LAUNCHER, ".env.local")
@@ -127,13 +132,32 @@ def charger_manifeste_profil_serveur(profil_id):
     except Exception:
         data = {}
 
+    etat_acf = {}
+    try:
+        bibliotheques = trouver_bibliotheques_steam()
+        _, chemin_acf = trouver_workshop_arma3(bibliotheques)
+        if chemin_acf and os.path.isfile(chemin_acf):
+            etat_acf = lire_etat_acf_workshop(chemin_acf)
+    except Exception:
+        etat_acf = {}
+
     mods_ws = []
     for entree in data.get("mods_workshop", []):
         mod_id = _extraire_id_workshop(entree)
         if mod_id:
+            info_acf = etat_acf.get(mod_id, {}) if isinstance(etat_acf, dict) else {}
+            try:
+                tu = int(info_acf.get("timeupdated") or 0)
+            except (TypeError, ValueError):
+                tu = 0
+            try:
+                tu_latest = int(info_acf.get("latest_timeupdated") or 0)
+            except (TypeError, ValueError):
+                tu_latest = 0
             mods_ws.append({
                 "id": mod_id,
                 "nom": "",
+                "timeupdated_min": max(tu, tu_latest, 0),
                 "obligatoire": True,
             })
 

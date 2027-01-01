@@ -54,9 +54,9 @@ from lanceur_arma import (
     ouvrir_dernier_rpt_client,
     ouvrir_dossier_mod,
     ouvrir_mod_steam,
-    ouvrir_telechargements_steam,
     steam_est_lance,
 )
+from steamworks_ugc import reparer_mod_via_steamworks
 from manifeste import (
     construire_profil_depuis_statut_distant,
     extraire_connexion_statut,
@@ -76,8 +76,9 @@ from presets_mods import (
 from requete_a2s import interroger_info_a2s, interroger_joueurs_a2s
 from themes_got import options_themes
 from verification_maj import lire_etat_maj_en_cache, verifier_maj_mods
+from verification_mod import verifier_integrite_mod
 
-VERSION_LAUNCHER = "v3.2.7-web"
+VERSION_LAUNCHER = "v3.2.11-web"
 LARGEUR_MIN_FENETRE = 940
 HAUTEUR_MIN_FENETRE = 600
 INTERVALLE_SECOURS_SEC = 8.0
@@ -1156,6 +1157,84 @@ class ApiLauncherGOT:
         threading.Thread(target=_tache, daemon=True).start()
         return True
 
+    def verifier_mod(self, mod_id):
+        """Vérifie l'intégrité locale et Steam Workshop d'un mod individuel."""
+        propre = str(mod_id or "").strip().lstrip("@")
+        if not propre.isdigit():
+            return {"ok": False, "message": "ID Workshop invalide."}
+
+        def _tache():
+            self.dossier_workshop, self.chemin_acf = trouver_workshop_arma3(self.bibliotheques)
+            diag = verifier_integrite_mod(
+                propre,
+                self.dossier_workshop,
+                self.chemin_acf,
+                interroger_steam=True,
+                arma3_exe=self.arma3_exe,
+            )
+            etat_maj = diag.get("etat_maj", "inconnu")
+            if etat_maj and etat_maj != "inconnu":
+                with self._verrou:
+                    if propre in self.mods_par_id:
+                        self.mods_par_id[propre]["etat_maj"] = etat_maj
+            self._executer_js("__got_on_mod_diag", diag)
+
+        threading.Thread(target=_tache, daemon=True).start()
+        return {"ok": True}
+
+    def reparer_mod(self, mod_id):
+        """
+        Déclenche le retéléchargement / la réparation directe d'un mod Workshop
+        via l'API Steamworks UGC (ISteamUGC::DownloadItem), comme le launcher Arma 3 :
+        sans ouvrir la page web du mod ni valider tout le jeu.
+        """
+        propre = str(mod_id or "").strip().lstrip("@")
+        if not propre.isdigit():
+            return {"ok": False, "message": "ID Workshop invalide."}
+
+        def _tache():
+            dernier_envoi = [0.0]
+
+            def _on_progres(recu, total, _etat):
+                maintenant = time.monotonic()
+                if maintenant - dernier_envoi[0] < 0.35 and (total <= 0 or recu < total):
+                    return
+                dernier_envoi[0] = maintenant
+                self._executer_js(
+                    "__got_on_mod_reparation",
+                    {
+                        "id": propre,
+                        "statut": "en_cours",
+                        "ok": True,
+                        "octets_recus": recu,
+                        "octets_total": total,
+                        "message": "Téléchargement Steam en cours…",
+                    },
+                )
+
+            res = reparer_mod_via_steamworks(
+                self.arma3_exe,
+                propre,
+                high_priority=True,
+                attendre_sec=15.0,
+                on_progres=_on_progres,
+            )
+
+            if res.get("ok"):
+                if res.get("statut") == "termine":
+                    mods = self._scanner_mods_locaux()
+                    self._executer_js("__got_on_mods_locaux_maj", mods)
+                else:
+                    self._demarrer_surveillant_mods([propre])
+
+            self._executer_js("__got_on_mod_reparation", res)
+
+        threading.Thread(target=_tache, daemon=True).start()
+        return {
+            "ok": True,
+            "message": "Demande de retéléchargement envoyée à Steam…",
+        }
+
     def sauvegarder_preset_perso(self, nom, ids_mods):
         ok = definir_preset(nom, ids_mods)
         if ok:
@@ -1198,7 +1277,13 @@ class ApiLauncherGOT:
             # Vérification pré-lancement systématique des mods requis
             self._executer_js("__got_on_launch_status", "Vérification des mods requis…", "ok")
             self.dossier_workshop, self.chemin_acf = trouver_workshop_arma3(self.bibliotheques)
-            mods_res = verifier_mods_profil(profil, self.dossier_workshop, self.chemin_acf)
+            mods_res = verifier_mods_profil(
+                profil,
+                self.dossier_workshop,
+                self.chemin_acf,
+                arma3_exe=self.arma3_exe,
+                interroger_steamworks=True,
+            )
             with self._verrou:
                 self.resultats_mods_serveur = mods_res
 

@@ -17,6 +17,7 @@ from detection_steam import (
     lire_etat_acf_workshop,
     lire_nom_mod,
 )
+from steamworks_ugc import obtenir_etats_mods_via_steamworks
 
 MOTIF_ID_WORKSHOP = re.compile(r"(\d{6,})$")
 
@@ -144,7 +145,13 @@ def construire_profil_depuis_statut_distant(statut):
     }
 
 
-def verifier_mods_profil(profil, dossier_workshop, chemin_acf):
+def verifier_mods_profil(
+    profil,
+    dossier_workshop,
+    chemin_acf,
+    arma3_exe=None,
+    interroger_steamworks=False,
+):
     """
     Vérifie l'état local de chaque mod requis par un profil distant.
     Retourne une liste de dicts {id, nom, statut, type, chemin, detail, abonne, en_telechargement}.
@@ -152,6 +159,17 @@ def verifier_mods_profil(profil, dossier_workshop, chemin_acf):
                         'MANQUANT', 'INFO_LOCAL'.
     """
     etat_acf = lire_etat_acf_workshop(chemin_acf) if chemin_acf else {}
+    etats_sw = {}
+    if interroger_steamworks and arma3_exe:
+        ids_ws = [str(m["id"]) for m in profil.get("mods_workshop", []) if m.get("id")]
+        if ids_ws:
+            try:
+                res_sw = obtenir_etats_mods_via_steamworks(arma3_exe, ids_ws)
+                if isinstance(res_sw, dict) and res_sw.get("ok"):
+                    etats_sw = res_sw.get("etats") or {}
+            except Exception:
+                etats_sw = {}
+
     resultats = []
 
     for mod in profil.get("mods_workshop", []):
@@ -175,16 +193,37 @@ def verifier_mods_profil(profil, dossier_workshop, chemin_acf):
         abonne = bool(info_acf.get("abonne", False))
         en_dl = bool(info_acf.get("en_telechargement", False))
 
+        info_sw = etats_sw.get(mod_id) if isinstance(etats_sw, dict) else None
+        sw_en_dl = bool(
+            info_sw and (info_sw.get("en_telechargement") or info_sw.get("en_attente"))
+        )
+        en_dl_effectif = en_dl or sw_en_dl
+        abonne_effectif = abonne or bool(info_sw and info_sw.get("abonne"))
+
         if not present:
-            if en_dl:
+            if en_dl_effectif:
                 statut = "EN_TELECHARGEMENT"
                 detail = "Téléchargement Steam en cours"
-            elif abonne:
+            elif abonne_effectif:
                 statut = "ABONNE_EN_ATTENTE"
                 detail = "Abonné sur Steam · en attente de téléchargement"
             else:
                 statut = "MANQUANT"
                 detail = "Non abonné ou non téléchargé"
+        elif info_sw is not None:
+            ts_steam = int(info_sw.get("timestamp_steam") or 0)
+            if en_dl_effectif:
+                statut = "EN_TELECHARGEMENT"
+                detail = "Mise à jour Steam en cours"
+            elif info_sw.get("maj_requise"):
+                statut = "MAJ_ATTENTE"
+                detail = "Mise à jour requise selon Steam"
+            elif timeupdated_min > 0 and max(tu_local, ts_steam) < timeupdated_min:
+                statut = "MAJ_ATTENTE"
+                detail = "Version locale antérieure au serveur"
+            else:
+                statut = "OK"
+                detail = "Prêt"
         elif en_dl:
             statut = "EN_TELECHARGEMENT"
             detail = "Mise à jour Steam en cours"
@@ -208,8 +247,8 @@ def verifier_mods_profil(profil, dossier_workshop, chemin_acf):
             "type": "workshop",
             "chemin": dossier_mod if present else "",
             "detail": detail,
-            "abonne": abonne or present,
-            "en_telechargement": en_dl,
+            "abonne": abonne_effectif or present,
+            "en_telechargement": en_dl_effectif,
         })
 
     for entree_locale in profil.get("mods_locaux", []):

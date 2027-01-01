@@ -112,6 +112,13 @@ html, body {
   gap: 8px;
   pointer-events: none;
 }
+.winbar-logo {
+  width: 18px;
+  height: 18px;
+  object-fit: contain;
+  display: block;
+  flex-shrink: 0;
+}
 .winbar-mark {
   width: 7px;
   height: 7px;
@@ -266,6 +273,14 @@ html, body {
   align-items: center;
   gap: 12px;
   background: linear-gradient(180deg, var(--accent-soft), transparent);
+}
+.brand-logo {
+  width: 46px;
+  height: 46px;
+  object-fit: contain;
+  display: block;
+  flex-shrink: 0;
+  filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.55));
 }
 .brand-badge {
   width: 44px; height: 44px;
@@ -657,6 +672,26 @@ html, body {
 }
 .acc-deps { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 9px; }
 .acc-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.mod-diag {
+  margin-top: 9px;
+  padding: 8px 10px;
+  background: rgba(8,10,14,0.85);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--border-bright);
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+.mod-diag.diag-ok { border-left-color: #46c978; }
+.mod-diag.diag-warn { border-left-color: #e6a83a; }
+.mod-diag.diag-err { border-left-color: #e05252; }
+.mod-diag.diag-loading { color: var(--text-dim); font-style: italic; }
+.mod-diag-head { font-weight: 700; margin-bottom: 5px; color: #eef2f6; }
+.mod-diag-list { display: flex; flex-direction: column; gap: 3px; }
+.mod-diag-item { display: grid; grid-template-columns: 14px 145px 1fr; gap: 6px; color: #c7ced6; }
+.diag-mark { font-weight: 800; text-align: center; }
+.diag-mark.diag-ok { color: #46c978; }
+.diag-mark.diag-warn { color: #e6a83a; }
+.diag-mark.diag-err { color: #e05252; }
 
 /* Onglet Serveurs */
 .srv-selector-bar {
