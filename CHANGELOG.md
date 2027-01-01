@@ -4,6 +4,17 @@ Retrouvez ici, de façon claire et concise, l'évolution du **Launcher G.O.T**.
 
 ---
 
+## v3.2.13-web — 1er janvier 2027
+*Persistance du profil Arma 3 entre mises à jour et correctif de la modale « Installer les manquants ».*
+
+### Correctifs
+- **Persistance de la configuration joueur (`config_joueur.py`)** : en version compilée (`.exe`), `config_joueur.json` est désormais stocké dans `%LOCALAPPDATA%\LauncherGOT\` (et non plus dans le dossier temporaire PyInstaller `_MEI*`). Le profil Arma 3 sélectionné, le thème, la position de fenêtre et les réglages sont ainsi conservés après chaque redémarrage et mise à jour (avec migration automatique si un fichier existait à côté de l'`.exe`).
+- **Bouton « Installer les manquants » (`pont_ui.py`)** : correction de la clé passée à `verifier_mods_profil()` (`mods_workshop` au lieu de `mods`), qui provoquait l'affichage erroné *« Tous les mods sont à jour »* alors que des mods manquaient.
+- **Détection en direct de l'état Steam (`lanceur_arma.py`, `pont_ui.py`, `app.js`)** : vérification Win32 sans sous-processus (`CreateToolhelp32Snapshot`) + suivi réel de la session `ActiveProcess`, et mise à jour automatique du badge dès que Steam s'ouvre, se connecte ou se ferme (y compris quand la WebSocket est connectée).
+- **Vérification d'intégrité native GitHub (`auto_update.py`)** : lecture directe du `digest` SHA-256 fourni par l'API GitHub Releases (plus besoin d'un fichier `.sha256` séparé à côté de `LauncherGOT.exe`).
+
+---
+
 ## v3.2.12-web — 1er janvier 2027
 *Filtrage des serveurs en ligne, presets épurés et modale guidée unifiée pour la prochaine mission.*
 

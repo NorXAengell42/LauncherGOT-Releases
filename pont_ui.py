@@ -50,6 +50,7 @@ from infos_workshop_cache import (
 )
 from jonctions_workshop import synchroniser_jonctions_workshop
 from lanceur_arma import (
+    etat_steam,
     lancer_arma3,
     ouvrir_dernier_rpt_client,
     ouvrir_dossier_mod,
@@ -78,7 +79,7 @@ from themes_got import options_themes
 from verification_maj import lire_etat_maj_en_cache, verifier_maj_mods
 from verification_mod import verifier_integrite_mod
 
-VERSION_LAUNCHER = "v3.2.12-web"
+VERSION_LAUNCHER = "v3.2.13-web"
 LARGEUR_MIN_FENETRE = 940
 HAUTEUR_MIN_FENETRE = 600
 INTERVALLE_SECOURS_SEC = 8.0
@@ -153,6 +154,7 @@ class ApiLauncherGOT:
         self.client_ws = None
         self.ws_etat = "deconnecte"
         self._boucle_demarree = False
+        self._dernier_etat_steam = None
         self._surveillant_lock = threading.Lock()
         self._surveillant_actif = False
         self._surveillant_ids = set()
@@ -236,7 +238,11 @@ class ApiLauncherGOT:
             threading.Thread(target=self._tache_verif_activation, daemon=True).start()
             self._demarrer_ws()
             threading.Thread(target=self._boucle_secours, daemon=True).start()
+            threading.Thread(target=self._boucle_surveillance_steam, daemon=True).start()
             threading.Thread(target=self.rafraichir_serveur, daemon=True).start()
+
+        etat_st = etat_steam()
+        self._dernier_etat_steam = etat_st
 
         return {
             "version": VERSION_LAUNCHER,
@@ -247,7 +253,8 @@ class ApiLauncherGOT:
             "mods": mods,
             "presets_perso": charger_presets(),
             "presets_missions": charger_presets_missions(),
-            "steam_ok": steam_est_lance(),
+            "steam_ok": etat_st == "actif",
+            "steam_etat": etat_st,
             "dernier_preset_solo": self.config.get("dernier_preset_solo", ""),
             "mode_exe": bool(getattr(sys, "frozen", False)),
         }
@@ -552,6 +559,13 @@ class ApiLauncherGOT:
             if self.ws_etat != "connecte":
                 self.rafraichir_serveur()
 
+    def _boucle_surveillance_steam(self):
+        while not self._stop_event.wait(3.0):
+            etat = etat_steam()
+            if etat != self._dernier_etat_steam:
+                self._dernier_etat_steam = etat
+                self._executer_js("__got_on_steam_state", etat)
+
     def _tache_verif_maj_auto(self, au_demarrage=False):
         repo = (self.config.get("github_repo") or "").strip()
         if not repo or self._maj_en_cours:
@@ -723,6 +737,8 @@ class ApiLauncherGOT:
                     for n in joueurs_statut
                     if str(n).strip()
                 ]
+        etat_st = etat_steam()
+        self._dernier_etat_steam = etat_st
         payload = {
             "statut": statut_actif,
             "serveurs": resumes,
@@ -735,7 +751,8 @@ class ApiLauncherGOT:
             "joueurs": joueurs,
             "ping_ms": ping_ms,
             "pret": pret,
-            "steam_ok": steam_est_lance(),
+            "steam_ok": etat_st == "actif",
+            "steam_etat": etat_st,
             "prochaine_mission": self._recuperer_resume_mission(),
         }
         self._executer_js("__got_on_serveur", payload)
@@ -845,7 +862,7 @@ class ApiLauncherGOT:
             }
 
         self.dossier_workshop, self.chemin_acf = trouver_workshop_arma3(self.bibliotheques)
-        profil_mission = {"mods": [{"id": mid, "nom": ""} for mid in propres]}
+        profil_mission = {"mods_workshop": [{"id": mid, "nom": ""} for mid in propres]}
         mods_res = verifier_mods_profil(profil_mission, self.dossier_workshop, self.chemin_acf)
         self._enrichir_mods_avec_cache(mods_res)
 

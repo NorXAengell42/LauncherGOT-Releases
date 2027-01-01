@@ -7,10 +7,42 @@ et n'est jamais codé en dur dans le dépôt public.
 
 import json
 import os
+import shutil
+import sys
 from urllib.parse import urlsplit, urlunsplit
 
 DOSSIER_LAUNCHER = os.path.dirname(os.path.abspath(__file__))
-CHEMIN_CONFIG_JOUEUR = os.path.join(DOSSIER_LAUNCHER, "config_joueur.json")
+
+
+def _dossier_donnees_config():
+    """
+    Retourne un dossier persistant hors du dossier temporaire PyInstaller (_MEI*).
+    En mode compilé (.exe), utilise %LOCALAPPDATA%\\LauncherGOT (comme identite_appareil.py).
+    """
+    if getattr(sys, "frozen", False):
+        base = os.environ.get("LOCALAPPDATA") or os.path.dirname(sys.executable)
+        dossier = os.path.join(base, "LauncherGOT")
+        os.makedirs(dossier, exist_ok=True)
+        return dossier
+    return DOSSIER_LAUNCHER
+
+
+DOSSIER_DONNEES = _dossier_donnees_config()
+CHEMIN_CONFIG_JOUEUR = os.path.join(DOSSIER_DONNEES, "config_joueur.json")
+
+
+def _migrer_config_legacy_si_necessaire():
+    """Migre un éventuel config_joueur.json placé à côté de l'exécutable."""
+    if not getattr(sys, "frozen", False):
+        return
+    if os.path.isfile(CHEMIN_CONFIG_JOUEUR):
+        return
+    candidat_exe = os.path.join(os.path.dirname(sys.executable), "config_joueur.json")
+    if os.path.isfile(candidat_exe):
+        try:
+            shutil.copy2(candidat_exe, CHEMIN_CONFIG_JOUEUR)
+        except OSError:
+            pass
 
 URL_STATUT_DISTANT_DEFAUT = (
     "https://got-arma3-statut.groupeoperationterrestre.workers.dev/api/statut"
@@ -80,6 +112,7 @@ def url_ws_depuis_url_statut(url_statut):
 
 def charger_config_joueur():
     """Charge config_joueur.json en complétant les clés manquantes."""
+    _migrer_config_legacy_si_necessaire()
     config = dict(CONFIG_DEFAUT)
     if not os.path.isfile(CHEMIN_CONFIG_JOUEUR):
         return config

@@ -126,6 +126,7 @@ def verifier_mise_a_jour(github_repo, version_actuelle, timeout=6.0):
     url_exe = ""
     nom_exe = ""
     url_sha = ""
+    digest_exe = ""
     for asset in assets:
         if not isinstance(asset, dict):
             continue
@@ -136,6 +137,9 @@ def verifier_mise_a_jour(github_repo, version_actuelle, timeout=6.0):
             if not url_exe or nom_bas == "launchergot.exe":
                 url_exe = url_dl
                 nom_exe = nom
+                digest_brut = str(asset.get("digest") or "").strip().lower()
+                if digest_brut.startswith("sha256:"):
+                    digest_exe = digest_brut.split(":", 1)[1].strip()
         elif nom_bas.endswith(".sha256") and url_dl and not url_sha:
             url_sha = url_dl
 
@@ -149,6 +153,9 @@ def verifier_mise_a_jour(github_repo, version_actuelle, timeout=6.0):
                 sha256 = corresp.group(1).lower()
         except Exception:
             sha256 = ""
+
+    if not sha256 and digest_exe and MOTIF_SHA256.fullmatch(digest_exe):
+        sha256 = digest_exe
 
     if not sha256 and notes:
         corresp = MOTIF_SHA256.search(notes)
