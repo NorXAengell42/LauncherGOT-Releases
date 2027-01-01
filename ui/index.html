@@ -38,7 +38,7 @@
           <img src="assets/got_logo.png" alt="G.O.T" class="brand-logo">
           <div class="brand-txt">
             <strong>Launcher</strong>
-            <span><span id="app-version">v3.2.15-web</span> · Arma 3</span>
+            <span><span id="app-version">v3.2.16-web</span> · Arma 3</span>
           </div>
         </div>
 
@@ -169,59 +169,18 @@
         <!-- ONGLET PARAMÈTRES -->
         <section class="tab-pane" id="tab-params">
           <div class="sec-head">
-            <h2>Paramètres <span>avancés</span></h2>
-            <small>Options appliquées immédiatement à la sauvegarde</small>
+            <h2>Paramètres</h2>
+            <small>Options essentielles du launcher</small>
           </div>
 
           <div class="params-scroll">
             <div class="panel">
-              <h4><span>Exécution Arma 3</span></h4>
+              <h4><span>Configuration</span></h4>
 
               <div class="field-row" title="Nom du profil Arma 3 passé via -name=. Laisser par défaut pour utiliser le profil actif du jeu.">
                 <label>Profil Arma 3</label>
                 <select class="select-box" id="cfg-profil" style="max-width:none;"></select>
               </div>
-
-              <div class="field-row" title="Allocateur mémoire passé via -malloc=. mimalloc est installé et mis à jour automatiquement depuis GitHub (GoldJohnKing/mimalloc).">
-                <label>Allocateur mémoire (-malloc)</label>
-                <div class="field-inline">
-                  <select class="select-box" id="cfg-malloc" style="flex:1;max-width:none;"></select>
-                  <button class="btn-flat" id="btn-mimalloc" onclick="installerMimalloc()" title="Télécharger ou mettre à jour mimalloc_*.dll dans Arma 3\Dll\">Installer / MàJ</button>
-                </div>
-              </div>
-
-              <div class="field-row" title="Nombre de cœurs physiques passés via -cpuCount=. Mettre 0 pour laisser Arma 3 gérer automatiquement (désactive -enableHT si > 0).">
-                <label>Nombre de cœurs (-cpuCount, 0 = auto)</label>
-                <input class="input-box" type="number" min="0" max="64" id="cfg-cpu">
-              </div>
-
-              <div class="field-row" title="Arguments supplémentaires transmis tels quels à arma3_x64.exe (ex. -skipIntro -noLogs). Attention : -cpuAffinity désactive automatiquement -enableHT.">
-                <label>Arguments personnalisés</label>
-                <input class="input-box" type="text" id="cfg-args-perso" placeholder="Ex. -noLogs -maxMem=16384">
-              </div>
-
-              <label class="check-row" title="Empêche Arma 3 de se mettre en pause lorsque la fenêtre perd le focus (Alt-Tab).">
-                <span class="lbl"><input type="checkbox" id="cfg-no-pause"> -noPause (pas de pause en Alt-Tab)</span>
-                <span class="hint-tag">DEF</span>
-              </label>
-
-              <label class="check-row" title="Force le lancement d'Arma 3 en mode fenêtré.">
-                <span class="lbl"><input type="checkbox" id="cfg-window"> -window (mode fenêtré)</span>
-              </label>
-
-              <label class="check-row" title="Active les grandes pages mémoire (2 Mo) pour limiter les micro-saccades. Prérequis Windows : privilège 'Lock pages in memory' dans gpedit.msc (sinon ignoré silencieusement par Arma 3).">
-                <span class="lbl"><input type="checkbox" id="cfg-huge-pages"> -hugePages (grandes pages 2 Mo)</span>
-                <span class="hint-tag">WIN</span>
-              </label>
-
-              <label class="check-row" title="Active l'Hyper-Threading/SMT (-enableHT). Désactivé automatiquement si -cpuCount > 0 ou -cpuAffinity est utilisé. Sur les CPU à plus de 8 cœurs physiques, tester avec et sans.">
-                <span class="lbl"><input type="checkbox" id="cfg-enable-ht"> -enableHT (Hyper-Threading / SMT)</span>
-                <span class="hint-tag">&gt;8 CŒURS</span>
-              </label>
-            </div>
-
-            <div class="panel">
-              <h4><span>Apparence, Réseau &amp; Maintenance</span></h4>
 
               <div class="field-row" title="Palette visuelle sobre du launcher (appliquée immédiatement et mémorisée).">
                 <label>Thème visuel</label>
@@ -237,39 +196,7 @@
                 </select>
               </div>
 
-              <label class="check-row" title="Joue un bip discret lorsqu'un serveur G.O.T passe de hors ligne à prêt (jamais au premier chargement).">
-                <span class="lbl"><input type="checkbox" id="cfg-notif"> Notification sonore serveur prêt</span>
-              </label>
-
-              <div class="field-row" style="margin-top:8px;" title="Chemin complet vers arma3_x64.exe (laisser vide pour détection automatique Steam).">
-                <label>Exécutable Arma 3</label>
-                <div class="field-inline">
-                  <input class="input-box" type="text" id="cfg-exe" placeholder="Détection automatique Steam">
-                  <button class="btn-flat" onclick="parcourirExe()">Parcourir</button>
-                </div>
-              </div>
-
-              <div class="field-row" title="Adresse de repli utilisée si l'API distante ne fournit pas l'hôte du serveur.">
-                <label>Hôte de repli</label>
-                <input class="input-box" type="text" id="cfg-hote" placeholder="127.0.0.1">
-              </div>
-
-              <div class="field-row" title="URL de l'API de statut des serveurs G.O.T.">
-                <label>URL statut distant</label>
-                <input class="input-box" type="text" id="cfg-url-statut">
-              </div>
-
-              <div class="field-row" title="Serveur affiché en priorité si plusieurs instances sont actives.">
-                <label>Serveur par défaut</label>
-                <select class="select-box" id="cfg-srv-def" style="max-width:none;">
-                  <option value="">Auto (selon statut en ligne)</option>
-                  <option value="dev">dev</option>
-                  <option value="milsim">milsim</option>
-                  <option value="liberation">liberation</option>
-                </select>
-              </div>
-
-              <div class="field-inline" style="margin-top:10px;flex-wrap:wrap;">
+              <div class="field-inline" style="margin-top:12px;flex-wrap:wrap;">
                 <button class="btn-flat primary" onclick="sauvegarderParams()">Enregistrer les paramètres</button>
                 <button class="btn-flat" onclick="ouvrirRptClient()">Logs RPT</button>
                 <button class="btn-flat" onclick="ouvrirChangelog()">Changelog</button>

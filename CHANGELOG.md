@@ -4,6 +4,15 @@ Retrouvez ici, de façon claire et concise, l'évolution du **Launcher G.O.T**.
 
 ---
 
+## v3.2.16-web — 1er janvier 2027
+*Onglet Paramètres épuré à l'essentiel.*
+
+### Améliorations
+- **Paramètres simplifiés (`ui/index.html`, `ui/app.js`)** : conservation uniquement des trois réglages utiles au joueur (**Profil Arma 3**, **Thème visuel**, **Comportement après lancement**) ainsi que les boutons d'action (*Logs RPT*, *Changelog*, *Vérifier MàJ*, *Code GitHub*).
+- **Options techniques automatisées et masquées (`pont_ui.py`)** : `mimalloc` est appliqué automatiquement s'il est installé (repli automatique sur l'allocateur par défaut d'Arma 3 sinon), et les options internes (`-noPause`, `-hugePages`, `-enableHT`, réseau, serveur par défaut, exécutable, notifications sonores) restent gérées en interne sans encombrer l'interface.
+
+---
+
 ## v3.2.15-web — 1er janvier 2027
 *Verrouillage total avant validation, interface épurée et renommage propre des serveurs.*
 

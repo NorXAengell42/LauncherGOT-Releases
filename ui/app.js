@@ -605,18 +605,8 @@ window.__got_on_maj_batch = function (resultats) {
 };
 
 window.__got_on_mimalloc = function (res) {
-  const btn = document.getElementById("btn-mimalloc");
-  if (btn) btn.disabled = false;
-  if (!res) return;
-  if (res.mallocs) {
+  if (res && res.mallocs) {
     state.mallocs = res.mallocs;
-    remplirSelectMalloc();
-  }
-  if (res.ok) {
-    showToast(res.message || "mimalloc prêt.", "ok");
-    setStatus(res.message || "mimalloc installé.");
-  } else if (res.message) {
-    showToast(res.message, "err");
   }
 };
 
@@ -1398,23 +1388,6 @@ window.__got_on_mods_locaux_maj = function (mods) {
 
 /* ==================== ONGLET PARAMÈTRES ==================== */
 
-function remplirSelectMalloc() {
-  const sel = document.getElementById("cfg-malloc");
-  if (!sel) return;
-  const valActuelle = state.config.malloc || "";
-  const opts = [`<option value="">(Défaut Arma 3)</option>`];
-  (state.mallocs || []).forEach((name) => {
-    opts.push(`<option value="${esc(name)}">${esc(name)}</option>`);
-  });
-  sel.innerHTML = opts.join("");
-  if (valActuelle) {
-    if (!Array.from(sel.options).some((o) => o.value === valActuelle)) {
-      sel.innerHTML += `<option value="${esc(valActuelle)}">${esc(valActuelle)}</option>`;
-    }
-    sel.value = valActuelle;
-  }
-}
-
 function remplirFormulaireParams() {
   const c = state.config || {};
 
@@ -1424,26 +1397,13 @@ function remplirFormulaireParams() {
     .join("");
   selProf.value = c.nom_profil_arma || "";
 
-  remplirSelectMalloc();
-
   const selTheme = document.getElementById("cfg-theme");
   selTheme.innerHTML = (state.themes || [])
     .map((t) => `<option value="${esc(t.cle)}">${esc(t.libelle)}</option>`)
     .join("");
   selTheme.value = c.theme || "acier";
 
-  document.getElementById("cfg-cpu").value = Number(c.cpu_count || 0);
-  document.getElementById("cfg-args-perso").value = c.args_perso || "";
-  document.getElementById("cfg-no-pause").checked = Boolean(c.no_pause);
-  document.getElementById("cfg-window").checked = Boolean(c.window);
-  document.getElementById("cfg-huge-pages").checked = Boolean(c.huge_pages);
-  document.getElementById("cfg-enable-ht").checked = c.enable_ht !== false;
   document.getElementById("cfg-apres").value = c.apres_lancement || "garder";
-  document.getElementById("cfg-notif").checked = c.notif_serveur_pret !== false;
-  document.getElementById("cfg-exe").value = c.chemin_arma3_exe || "";
-  document.getElementById("cfg-hote").value = c.hote_serveur || "127.0.0.1";
-  document.getElementById("cfg-url-statut").value = c.url_statut_distant || "";
-  document.getElementById("cfg-srv-def").value = c.serveur_par_defaut || "";
 }
 
 async function sauvegarderParams() {
@@ -1451,46 +1411,18 @@ async function sauvegarderParams() {
   if (!bridge) return;
   const payload = {
     nom_profil_arma: document.getElementById("cfg-profil").value,
-    malloc: document.getElementById("cfg-malloc").value,
-    cpu_count: Number(document.getElementById("cfg-cpu").value || 0),
-    args_perso: document.getElementById("cfg-args-perso").value.trim(),
-    no_pause: document.getElementById("cfg-no-pause").checked,
-    window: document.getElementById("cfg-window").checked,
-    huge_pages: document.getElementById("cfg-huge-pages").checked,
-    enable_ht: document.getElementById("cfg-enable-ht").checked,
     theme: document.getElementById("cfg-theme").value,
     apres_lancement: document.getElementById("cfg-apres").value,
-    notif_serveur_pret: document.getElementById("cfg-notif").checked,
-    chemin_arma3_exe: document.getElementById("cfg-exe").value.trim(),
-    hote_serveur: document.getElementById("cfg-hote").value.trim(),
-    url_statut_distant: document.getElementById("cfg-url-statut").value.trim(),
-    serveur_par_defaut: document.getElementById("cfg-srv-def").value,
   };
   const res = await bridge.sauvegarder_parametres(payload);
   if (res && res.ok) {
-    state.config = res.config || payload;
+    state.config = res.config || { ...state.config, ...payload };
     appliquerThemeLive(state.config.theme);
     showToast("Paramètres enregistrés.", "ok");
     setStatus("Paramètres sauvegardés.");
   } else {
     showToast("Échec de la sauvegarde des paramètres.", "err");
   }
-}
-
-async function installerMimalloc() {
-  const bridge = api();
-  if (!bridge) return;
-  const btn = document.getElementById("btn-mimalloc");
-  if (btn) btn.disabled = true;
-  setStatus("Téléchargement / vérification de mimalloc…");
-  await bridge.installer_mimalloc();
-}
-
-async function parcourirExe() {
-  const bridge = api();
-  if (!bridge) return;
-  const chemin = await bridge.parcourir_arma3_exe();
-  if (chemin) document.getElementById("cfg-exe").value = chemin;
 }
 
 async function ouvrirRptClient() {

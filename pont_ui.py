@@ -79,7 +79,7 @@ from themes_got import options_themes
 from verification_maj import lire_etat_maj_en_cache, verifier_maj_mods
 from verification_mod import verifier_integrite_mod
 
-VERSION_LAUNCHER = "v3.2.15-web"
+VERSION_LAUNCHER = "v3.2.16-web"
 LARGEUR_MIN_FENETRE = 940
 HAUTEUR_MIN_FENETRE = 600
 INTERVALLE_SECOURS_SEC = 8.0
@@ -461,6 +461,18 @@ class ApiLauncherGOT:
             self._executer_js("__got_on_jonctions", res)
         except Exception:
             pass
+
+    def _malloc_effectif(self):
+        """Utilise mimalloc en priorité s'il est installé, sinon laisse Arma 3 choisir."""
+        local_mimalloc = nom_malloc_mimalloc_local(self.arma3_exe)
+        if local_mimalloc:
+            return local_mimalloc
+        demande = str(self.config.get("malloc") or "").strip()
+        if demande and self.arma3_exe and os.path.isfile(self.arma3_exe):
+            chemin_dll = os.path.join(os.path.dirname(self.arma3_exe), "Dll", f"{demande}.dll")
+            if os.path.isfile(chemin_dll):
+                return demande
+        return ""
 
     def _tache_mimalloc_auto(self):
         if not self.arma3_exe or not os.path.isfile(self.arma3_exe):
@@ -1438,7 +1450,7 @@ class ApiLauncherGOT:
                 enable_ht=bool(self.config.get("enable_ht", True)),
                 nom_profil_arma=self.config.get("nom_profil_arma", ""),
                 on_statut=lambda t: self._executer_js("__got_on_launch_status", t, "ok"),
-                malloc=self.config.get("malloc", ""),
+                malloc=self._malloc_effectif(),
                 cpu_count=self.config.get("cpu_count", 0),
                 args_perso=self.config.get("args_perso", ""),
             )
@@ -1491,7 +1503,7 @@ class ApiLauncherGOT:
                 enable_ht=bool(self.config.get("enable_ht", True)),
                 nom_profil_arma=self.config.get("nom_profil_arma", ""),
                 on_statut=lambda t: self._executer_js("__got_on_launch_status", t, "ok"),
-                malloc=self.config.get("malloc", ""),
+                malloc=self._malloc_effectif(),
                 cpu_count=self.config.get("cpu_count", 0),
                 args_perso=self.config.get("args_perso", ""),
             )
