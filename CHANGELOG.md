@@ -4,6 +4,16 @@ Retrouvez ici, de façon claire et concise, l'évolution du **Launcher G.O.T**.
 
 ---
 
+## v3.2.17-web — 1er janvier 2027
+*Onglet Paramètres rééquilibré et nettoyage propre des fichiers temporaires.*
+
+### Améliorations
+- **Onglet Paramètres rééquilibré (`ui/index.html`, `ui/style.css`)** : panneau pleine largeur (`max-width: 860px`) avec grille alignée libellé / sélecteur et barre d'actions structurée.
+- **Barre d'état simplifiée (`ui/index.html`)** : retrait des boutons *Changelog* et *GitHub* en bas à droite (toujours accessibles dans *Paramètres*).
+- **Nettoyage `%TEMP%` lors des mises à jour (`auto_update.py`)** : suppression de `%TEMP%\got_maj.log` après une mise à jour réussie et suppression de `LauncherGOT.new.exe` en cas d'échec après 20 tentatives.
+
+---
+
 ## v3.2.16-web — 1er janvier 2027
 *Onglet Paramètres épuré à l'essentiel.*
 

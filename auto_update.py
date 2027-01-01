@@ -244,13 +244,14 @@ def _creer_script_relais_bat(pid_courant, chemin_nouveau, chemin_cible):
         "set /a ESSAIS+=1\r\n"
         "if %ESSAIS% GEQ 20 (\r\n"
         '  echo [%date% %time%] ECHEC remplacement apres %ESSAIS% essais >> "%LOG%"\r\n'
+        f'  del /q "{chemin_nouveau}" >nul 2>&1\r\n'
         "  goto FIN\r\n"
         ")\r\n"
         "ping -n 2 127.0.0.1 >nul\r\n"
         "goto REMPLACER\r\n"
         ":LANCER\r\n"
-        'echo [%date% %time%] Remplacement OK, relance de l\'exécutable >> "%LOG%"\r\n'
         f'if exist "{chemin_cible}" start "" "{chemin_cible}"\r\n'
+        'del /q "%LOG%" >nul 2>&1\r\n'
         ":FIN\r\n"
         'del "%~f0" >nul 2>&1\r\n'
     )

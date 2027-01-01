@@ -38,7 +38,7 @@
           <img src="assets/got_logo.png" alt="G.O.T" class="brand-logo">
           <div class="brand-txt">
             <strong>Launcher</strong>
-            <span><span id="app-version">v3.2.16-web</span> · Arma 3</span>
+            <span><span id="app-version">v3.2.17-web</span> · Arma 3</span>
           </div>
         </div>
 
@@ -177,27 +177,30 @@
             <div class="panel">
               <h4><span>Configuration</span></h4>
 
-              <div class="field-row" title="Nom du profil Arma 3 passé via -name=. Laisser par défaut pour utiliser le profil actif du jeu.">
-                <label>Profil Arma 3</label>
-                <select class="select-box" id="cfg-profil" style="max-width:none;"></select>
+              <div class="params-grid">
+                <div class="field-row" title="Nom du profil Arma 3 passé via -name=. Laisser par défaut pour utiliser le profil actif du jeu.">
+                  <label for="cfg-profil">Profil Arma 3</label>
+                  <select class="select-box" id="cfg-profil"></select>
+                </div>
+
+                <div class="field-row" title="Palette visuelle sobre du launcher (appliquée immédiatement et mémorisée).">
+                  <label for="cfg-theme">Thème visuel</label>
+                  <select class="select-box" id="cfg-theme" onchange="appliquerThemeLive(this.value)"></select>
+                </div>
+
+                <div class="field-row" title="Action effectuée par le launcher juste après le démarrage réussi d'Arma 3.">
+                  <label for="cfg-apres">Comportement après lancement</label>
+                  <select class="select-box" id="cfg-apres">
+                    <option value="garder">Garder le launcher ouvert</option>
+                    <option value="reduire">Réduire le launcher</option>
+                    <option value="fermer">Fermer le launcher</option>
+                  </select>
+                </div>
               </div>
 
-              <div class="field-row" title="Palette visuelle sobre du launcher (appliquée immédiatement et mémorisée).">
-                <label>Thème visuel</label>
-                <select class="select-box" id="cfg-theme" style="max-width:none;" onchange="appliquerThemeLive(this.value)"></select>
-              </div>
-
-              <div class="field-row" title="Action effectuée par le launcher juste après le démarrage réussi d'Arma 3.">
-                <label>Comportement après lancement</label>
-                <select class="select-box" id="cfg-apres" style="max-width:none;">
-                  <option value="garder">Garder le launcher ouvert</option>
-                  <option value="reduire">Réduire le launcher</option>
-                  <option value="fermer">Fermer le launcher</option>
-                </select>
-              </div>
-
-              <div class="field-inline" style="margin-top:12px;flex-wrap:wrap;">
+              <div class="params-actions">
                 <button class="btn-flat primary" onclick="sauvegarderParams()">Enregistrer les paramètres</button>
+                <div class="params-actions-spacer"></div>
                 <button class="btn-flat" onclick="ouvrirRptClient()">Logs RPT</button>
                 <button class="btn-flat" onclick="ouvrirChangelog()">Changelog</button>
                 <button class="btn-flat" onclick="verifierMajLauncher()">Vérifier MàJ</button>
@@ -215,10 +218,6 @@
         <span id="status-text"><strong>●</strong> Initialisation…</span>
       </div>
       <div class="statusbar-right">
-        <button type="button" class="status-link" onclick="ouvrirChangelog()" title="Voir le journal des modifications">Changelog</button>
-        <span class="status-sep">·</span>
-        <button type="button" class="status-link" onclick="ouvrirGithub()" title="Ouvrir le dépôt GitHub public (code source et compilation)">GitHub</button>
-        <span class="status-sep">·</span>
         <span id="steam-badge">Steam : vérification…</span>
       </div>
     </footer>
