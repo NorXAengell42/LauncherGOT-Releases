@@ -359,19 +359,21 @@ window.__got_on_serveur = function (payload) {
 
   const st = state.statutServeur || {};
   const enLigne = Boolean(st.en_ligne);
-  const nom = st.profil_nom || st.nom_serveur || (st.serveur_id === "local" ? "Serveur local" : (st.serveur_id || "Serveur"));
+  const nom = enLigne
+    ? (st.profil_nom || st.nom_serveur || (st.serveur_id === "local" ? "Serveur local" : (st.serveur_id || "Serveur")))
+    : "Aucun serveur en ligne";
   const mission = st.mission || "Mission en attente";
   const maxP = st.max_joueurs || 40;
   const nbJ = state.joueursServeur.length;
   const pingTxt = state.pingMs ? `${state.pingMs} ms` : "— ms";
   const nbEnLigne = state.serveursDistants.filter((s) => s && s.en_ligne).length;
 
-  document.getElementById("play-srv-name").textContent = nom;
+  document.getElementById("play-srv-name").textContent = enLigne ? nom : "Serveur G.O.T";
   document.getElementById("srv-nom").textContent = nom;
   document.getElementById("srv-meta").textContent =
     enLigne
       ? `${mission} · ${nbJ}/${maxP} joueurs · ${pingTxt}`
-      : (st.etat === "demarrage" ? "Serveur en cours de démarrage…" : (payload.erreur || "Serveur hors ligne."));
+      : (payload.erreur || "Aucun serveur G.O.T n’est actuellement en ligne.");
 
   const hero = document.getElementById("hero-server");
   const badge = document.getElementById("srv-badge");
@@ -432,16 +434,28 @@ function rendreBanniereMission(mission) {
 async function installerModsMission() {
   const bridge = api();
   if (!bridge || !_modsManquantsMission.length) return;
-  if (bridge.installer_mods_manquants_mission) {
-    await bridge.installer_mods_manquants_mission(_modsManquantsMission);
+  if (!bridge.installer_mods_manquants_mission) return;
+  setStatus("Vérification des mods requis pour la prochaine mission…", "warn");
+  const res = await bridge.installer_mods_manquants_mission(_modsManquantsMission);
+  if (res && res.deja_prets) {
+    fermerModalModsManquants();
+    showToast(res.message || "Tous les mods requis sont prêts.", "ok");
+    setStatus(res.message || "Tous les mods requis sont prêts.");
+  } else if (res && Array.isArray(res.items) && res.items.length > 0) {
+    ouvrirModalModsManquants(res.items);
+    setStatus(res.message || `${res.items.length} mod(s) à récupérer.`, "warn");
+  } else if (res === true) {
     showToast(`Ouverture de ${_modsManquantsMission.length} fiche(s) Workshop…`, "ok");
+  } else if (res && res.message) {
+    showToast(res.message, "ok");
+    setStatus(res.message, "warn");
   }
 }
 
 function rendreSelecteurServeurs() {
   const barre = document.getElementById("srv-selector-bar");
   if (!barre) return;
-  const liste = state.serveursDistants || [];
+  const liste = (state.serveursDistants || []).filter((s) => s && s.en_ligne);
   if (liste.length <= 1) {
     barre.style.display = "none";
     barre.innerHTML = "";
@@ -452,10 +466,9 @@ function rendreSelecteurServeurs() {
     .map((s) => {
       const sid = s.serveur_id || "";
       const actif = sid === state.serveurSelectionneId;
-      const clsEtat = s.en_ligne ? "online" : (s.etat === "demarrage" ? "starting" : "offline");
       const nom = s.profil_nom || sid;
-      const detail = s.en_ligne ? `${s.nb_mods} mods` : (s.etat === "demarrage" ? "Démarrage" : "Hors ligne");
-      return `<button type="button" class="srv-pill ${actif ? "active" : ""} ${clsEtat}" onclick="selectionnerServeur('${esc(sid)}')">
+      const detail = `${s.nb_mods} mods`;
+      return `<button type="button" class="srv-pill ${actif ? "active" : ""} online" onclick="selectionnerServeur('${esc(sid)}')">
         <span class="srv-dot"></span>
         <span class="srv-pill-name">${esc(nom)}</span>
         <span class="srv-pill-meta">${esc(detail)}</span>
@@ -801,7 +814,7 @@ function synchroniserGuideModsManquants() {
       if (modSrv.taille_texte) it.taille_texte = modSrv.taille_texte;
       if (modSrv.image_url) it.image_url = modSrv.image_url;
       if (modSrv.description_courte) it.description_courte = modSrv.description_courte;
-    } else if (state.modsById[it.id] && it.statut === "MANQUANT") {
+    } else if (state.modsById[it.id]) {
       it.pret = true;
     }
     if (it.pret) nbPrets++;
@@ -909,7 +922,7 @@ function changerTypePreset(type) {
 function remplirSelectPresets() {
   const sel = document.getElementById("preset-select");
   if (!sel) return;
-  const opts = [`<option value="">— Choisir un preset —</option>`];
+  const opts = [];
   if (state.typePreset === "perso") {
     Object.keys(state.presetsPerso || {})
       .sort((a, b) => a.localeCompare(b, "fr"))

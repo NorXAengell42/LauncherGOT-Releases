@@ -78,7 +78,7 @@ from themes_got import options_themes
 from verification_maj import lire_etat_maj_en_cache, verifier_maj_mods
 from verification_mod import verifier_integrite_mod
 
-VERSION_LAUNCHER = "v3.2.11-web"
+VERSION_LAUNCHER = "v3.2.12-web"
 LARGEUR_MIN_FENETRE = 940
 HAUTEUR_MIN_FENETRE = 600
 INTERVALLE_SECOURS_SEC = 8.0
@@ -606,7 +606,7 @@ class ApiLauncherGOT:
         return [], None
 
     def _extraire_liste_serveurs(self, statut):
-        """Construit la liste ordonnée des serveurs visibles depuis la réponse Worker."""
+        """Construit la liste ordonnée des serveurs en ligne et visibles depuis la réponse Worker."""
         if not isinstance(statut, dict):
             return []
         liste = statut.get("liste_serveurs")
@@ -617,15 +617,16 @@ class ApiLauncherGOT:
                     continue
                 if entree.get("visible_launcher") is False:
                     continue
+                if not entree.get("en_ligne"):
+                    continue
                 sid = str(entree.get("serveur_id") or entree.get("profil_id") or "principal").strip()
                 copie = dict(entree)
                 copie["serveur_id"] = sid
                 resultat.append(copie)
-            if resultat:
-                return resultat
+            return resultat
         copie = dict(statut)
         copie["serveur_id"] = str(statut.get("serveur_id") or statut.get("profil_id") or "principal").strip()
-        if copie.get("visible_launcher") is False:
+        if copie.get("visible_launcher") is False or not copie.get("en_ligne"):
             return []
         return [copie]
 
@@ -633,11 +634,11 @@ class ApiLauncherGOT:
         sid = s.get("serveur_id", "")
         nom_defaut = "Serveur"
         if sid == "vps_liberation":
-            nom_defaut = "Libération"
+            nom_defaut = "GOT Libération (Netcup)"
         elif sid == "vps_milsim":
-            nom_defaut = "MilSim"
+            nom_defaut = "GOT MilSim (Netcup)"
         elif sid == "local":
-            nom_defaut = "Serveur local"
+            nom_defaut = "GOT Dev (Local)"
         return {
             "serveur_id": sid,
             "origine": s.get("origine", ""),
@@ -666,8 +667,10 @@ class ApiLauncherGOT:
             if cible is None and liste:
                 cible = liste[0]
                 self.serveur_selectionne_id = cible.get("serveur_id", "")
+            elif cible is None:
+                self.serveur_selectionne_id = ""
 
-            statut_actif = cible if cible is not None else self.statut_distant
+            statut_actif = cible
             self.statut_serveur_actif = statut_actif
             self.connexion_serveur = extraire_connexion_statut(statut_actif) if statut_actif else {
                 "hote_public": "",
@@ -819,17 +822,74 @@ class ApiLauncherGOT:
         return mission
 
     def installer_mods_manquants_mission(self, ids_manquants):
-        """Ouvre les fiches Steam Workshop des mods manquants pour la prochaine mission."""
+        """
+        Revérifie localement les mods manquants d'une mission annoncée, démarre la
+        surveillance locale conditionnelle et retourne la liste formatée pour la
+        modale guidée (sans ouvrir Steam en rafale).
+        """
         propres = []
+        vus = set()
         for mid in ids_manquants or []:
             propre = str(mid or "").strip().lstrip("@")
-            if propre.isdigit():
+            if propre.isdigit() and propre not in vus:
+                vus.add(propre)
                 propres.append(propre)
-                ouvrir_mod_steam(propre)
-        ouvrir_telechargements_steam()
-        if propres:
-            self._demarrer_surveillant_mods(propres)
-        return True
+
+        if not propres:
+            return {
+                "ok": True,
+                "deja_prets": True,
+                "nb": 0,
+                "items": [],
+                "message": "Tous les mods requis pour la prochaine mission sont déjà prêts.",
+            }
+
+        self.dossier_workshop, self.chemin_acf = trouver_workshop_arma3(self.bibliotheques)
+        profil_mission = {"mods": [{"id": mid, "nom": ""} for mid in propres]}
+        mods_res = verifier_mods_profil(profil_mission, self.dossier_workshop, self.chemin_acf)
+        self._enrichir_mods_avec_cache(mods_res)
+
+        items = []
+        for m in mods_res:
+            statut = m.get("statut")
+            mid = str(m.get("id", ""))
+            if statut in STATUTS_BLOQUANTS and mid.isdigit():
+                nom = str(m.get("nom") or "").strip()
+                if not nom:
+                    with self._verrou:
+                        nom = str((self.mods_par_id.get(mid) or {}).get("nom") or f"Mod {mid}")
+                items.append({
+                    "id": mid,
+                    "nom": nom,
+                    "statut": statut,
+                    "detail": str(m.get("detail") or ""),
+                    "taille_texte": str(m.get("taille_texte") or ""),
+                    "image_url": str(m.get("image_url") or ""),
+                    "description_courte": str(m.get("description_courte") or ""),
+                })
+
+        cibles = [it["id"] for it in items]
+        if not cibles:
+            mods_locaux = self._scanner_mods_locaux()
+            threading.Thread(target=self._tache_jonctions, daemon=True).start()
+            self._appliquer_selection_serveur(erreur="", interroger_a2s=False)
+            self._executer_js("__got_on_mods_local_updated", mods_locaux, [])
+            return {
+                "ok": True,
+                "deja_prets": True,
+                "nb": 0,
+                "items": [],
+                "message": "Tous les mods requis pour la prochaine mission sont déjà téléchargés et prêts.",
+            }
+
+        self._demarrer_surveillant_mods(cibles)
+        return {
+            "ok": True,
+            "deja_prets": False,
+            "nb": len(items),
+            "items": items,
+            "message": f"{len(items)} mod(s) à récupérer : suis les étapes une par une.",
+        }
 
     def _signature_acf(self):
         """Retourne (mtime_ns, size) d'appworkshop_107410.acf pour détecter un changement local."""
@@ -882,6 +942,7 @@ class ApiLauncherGOT:
             ids_init = set(self._surveillant_ids)
         derniere_sig_dossiers = self._signature_dossiers_surveilles(ids_init)
         with self._verrou:
+            anciens_ids = set(self.mods_par_id.keys())
             derniers_statuts = {
                 str(m.get("id")): m.get("statut") for m in self.resultats_mods_serveur
             }
@@ -955,8 +1016,11 @@ class ApiLauncherGOT:
                             self.resultats_mods_serveur = mods_res
                     self._appliquer_selection_serveur(erreur="", interroger_a2s=False)
                 elif set(nouveaux_par_id.keys()) != anciens_ids:
+                    anciens_ids = set(nouveaux_par_id.keys())
                     self._appliquer_selection_serveur(erreur="", interroger_a2s=False)
                     self._executer_js("__got_on_mods_local_updated", mods_locaux, [])
+                if prets:
+                    anciens_ids = set(nouveaux_par_id.keys())
         finally:
             with self._surveillant_lock:
                 self._surveillant_actif = False

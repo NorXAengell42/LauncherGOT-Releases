@@ -38,7 +38,7 @@
           <img src="assets/got_logo.png" alt="G.O.T" class="brand-logo">
           <div class="brand-txt">
             <strong>Launcher</strong>
-            <span><span id="app-version">v3.2.11-web</span> · Arma 3</span>
+            <span><span id="app-version">v3.2.12-web</span> · Arma 3</span>
           </div>
         </div>
 
@@ -145,9 +145,7 @@
               <button class="seg-btn active" id="seg-perso" onclick="changerTypePreset('perso')">Perso</button>
               <button class="seg-btn" id="seg-missions" onclick="changerTypePreset('missions')">Missions</button>
             </div>
-            <select class="select-box" id="preset-select" onchange="chargerPresetSelectionne()">
-              <option value="">— Choisir un preset —</option>
-            </select>
+            <select class="select-box" id="preset-select" onchange="chargerPresetSelectionne()"></select>
             <button class="btn-flat" id="btn-preset-add" onclick="ajouterPresetSelectionne()" title="Ajouter les mods du preset sélectionné à votre sélection actuelle">+ Ajouter</button>
             <button class="btn-flat" id="btn-preset-save" onclick="ouvrirModalPreset()" title="Enregistrer la sélection actuelle dans un preset personnel">Enregistrer</button>
             <button class="btn-flat danger" id="btn-preset-del" onclick="supprimerPresetSelectionne()" title="Supprimer le preset sélectionné">Suppr.</button>

@@ -4,6 +4,19 @@ Retrouvez ici, de façon claire et concise, l'évolution du **Launcher G.O.T**.
 
 ---
 
+## v3.2.12-web — 1er janvier 2027
+*Filtrage des serveurs en ligne, presets épurés et modale guidée unifiée pour la prochaine mission.*
+
+### Améliorations
+- **Modale guidée unifiée pour « Prochaine mission »** : le bouton *Installer les manquants* ouvre désormais le même encart interactif que *Rejoindre* (chaque mod est une ligne directe qui ouvre Steam Workshop, suit l'état abonnement/téléchargement/prêt et se retire automatiquement une fois prêt).
+- **Serveurs hors ligne masqués** : seuls les serveurs réellement en ligne sont affichés dans le launcher afin d'éviter toute confusion.
+- **Sélecteur de presets épuré** : suppression de l'option vide *« — Choisir un preset — »*.
+
+### Correctifs
+- **Surveillant de téléchargement Steam** : correction d'une référence manquante (`anciens_ids`) dans la boucle de détection locale des mods ajoutés.
+
+---
+
 ## v3.2.11-web — 1er janvier 2027
 *Fiabilisation de la vérification de version des mods Workshop via Steamworks et manifeste serveur.*
 
