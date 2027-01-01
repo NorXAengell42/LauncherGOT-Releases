@@ -5,6 +5,8 @@ et sans BattlEye, avec démarrage automatique de Steam et attente
 conditionnelle de l'état réel de Steam (sans timer fixe à l'aveugle).
 """
 
+import ctypes
+from ctypes import wintypes
 import os
 import shlex
 import subprocess
@@ -22,9 +24,55 @@ from detection_steam import trouver_exe_steam
 TIMEOUT_ATTENTE_STEAM_SEC = 60.0
 CADENCE_SONDE_STEAM_SEC = 0.5
 
+_TH32CS_SNAPPROCESS = 0x00000002
+_INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
+
+
+class _PROCESSENTRY32W(ctypes.Structure):
+    _fields_ = [
+        ("dwSize", wintypes.DWORD),
+        ("cntUsage", wintypes.DWORD),
+        ("th32ProcessID", wintypes.DWORD),
+        ("th32DefaultHeapID", ctypes.POINTER(ctypes.c_ulong)),
+        ("th32ModuleID", wintypes.DWORD),
+        ("cntThreads", wintypes.DWORD),
+        ("th32ParentProcessID", wintypes.DWORD),
+        ("pcPriClassBase", ctypes.c_long),
+        ("dwFlags", wintypes.DWORD),
+        ("szExeFile", wintypes.WCHAR * 260),
+    ]
+
+
+def _processus_existe_win32(nom_exe):
+    """Vérifie via Toolhelp32 (sans sous-processus) si nom_exe tourne."""
+    if os.name != "nt":
+        return None
+    try:
+        kernel32 = ctypes.windll.kernel32
+        snap = kernel32.CreateToolhelp32Snapshot(_TH32CS_SNAPPROCESS, 0)
+        if snap == _INVALID_HANDLE_VALUE or not snap:
+            return None
+        try:
+            entree = _PROCESSENTRY32W()
+            entree.dwSize = ctypes.sizeof(_PROCESSENTRY32W)
+            cible = nom_exe.lower()
+            ok = kernel32.Process32FirstW(snap, ctypes.byref(entree))
+            while ok:
+                if entree.szExeFile.lower() == cible:
+                    return True
+                ok = kernel32.Process32NextW(snap, ctypes.byref(entree))
+            return False
+        finally:
+            kernel32.CloseHandle(snap)
+    except Exception:
+        return None
+
 
 def steam_est_lance():
     """Vérifie si le processus steam.exe est actif sous Windows."""
+    resultat = _processus_existe_win32("steam.exe")
+    if resultat is not None:
+        return resultat
     try:
         sortie = subprocess.check_output(
             ["tasklist", "/FI", "IMAGENAME eq steam.exe", "/NH"],
@@ -38,24 +86,36 @@ def steam_est_lance():
         return False
 
 
-def steam_est_pret():
+def etat_steam():
     """
-    Vérifie que Steam est réellement lancé ET connecté à une session utilisateur
-    via la clé registre HKCU\\Software\\Valve\\Steam\\ActiveProcess.
+    Retourne l'état réel de Steam :
+    - "actif" : steam.exe tourne et un utilisateur est connecté (ActiveProcess)
+    - "connexion" : steam.exe tourne mais aucune session active encore
+    - "ferme" : steam.exe n'est pas en cours d'exécution
     """
     if not steam_est_lance():
-        return False
+        return "ferme"
     if winreg is None:
-        return True
+        return "actif"
     try:
         with winreg.OpenKey(
             winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam\ActiveProcess"
         ) as cle:
             pid, _ = winreg.QueryValueEx(cle, "pid")
             active_user, _ = winreg.QueryValueEx(cle, "ActiveUser")
-            return int(pid) > 0 and int(active_user) > 0
+            if int(pid) > 0 and int(active_user) > 0:
+                return "actif"
+            return "connexion"
     except OSError:
-        return False
+        return "connexion"
+
+
+def steam_est_pret():
+    """
+    Vérifie que Steam est réellement lancé ET connecté à une session utilisateur
+    via la clé registre HKCU\\Software\\Valve\\Steam\\ActiveProcess.
+    """
+    return etat_steam() == "actif"
 
 
 def demarrer_steam(chemin_steam_exe=None):

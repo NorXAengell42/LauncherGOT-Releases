@@ -4,6 +4,15 @@ Retrouvez ici, de façon claire et concise, l'évolution du **Launcher G.O.T**.
 
 ---
 
+## v3.2.14-web — 1er janvier 2027
+*Détection en direct de l'état réel de Steam.*
+
+### Correctifs
+- **Détection en direct de l'état Steam (`lanceur_arma.py`, `ui/app.js`)** : vérification Win32 sans sous-processus (`CreateToolhelp32Snapshot`) + lecture de `ActiveProcess` (`actif` / `connexion` / `fermé`), et mise à jour immédiate du badge dans l'interface dès que Steam s'ouvre, se connecte ou se ferme (y compris quand la WebSocket est connectée).
+- **Inclusion complète du module `lanceur_arma.py`** : alignement avec `etat_steam` appelé par `pont_ui.py`.
+
+---
+
 ## v3.2.13-web — 1er janvier 2027
 *Persistance du profil Arma 3 entre mises à jour et correctif de la modale « Installer les manquants ».*
 

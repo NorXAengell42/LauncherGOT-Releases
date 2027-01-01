@@ -79,7 +79,7 @@ from themes_got import options_themes
 from verification_maj import lire_etat_maj_en_cache, verifier_maj_mods
 from verification_mod import verifier_integrite_mod
 
-VERSION_LAUNCHER = "v3.2.13-web"
+VERSION_LAUNCHER = "v3.2.14-web"
 LARGEUR_MIN_FENETRE = 940
 HAUTEUR_MIN_FENETRE = 600
 INTERVALLE_SECOURS_SEC = 8.0

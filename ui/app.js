@@ -139,7 +139,7 @@ async function initApp() {
     remplirFormulaireParams();
     remplirSelectPresets();
     rendreListeMods();
-    majBadgeSteam(data.steam_ok);
+    majBadgeSteam(data.steam_etat || data.steam_ok);
     majResumeMods();
 
     if (data.dernier_preset_solo && state.presetsPerso[data.dernier_preset_solo]) {
@@ -154,14 +154,27 @@ async function initApp() {
   }
 }
 
-function majBadgeSteam(ok) {
+function majBadgeSteam(val) {
   const el = document.getElementById("steam-badge");
   if (!el) return;
-  el.textContent = ok ? "Steam : actif" : "Steam : fermé";
-  el.style.color = ok ? "var(--green)" : "var(--yellow)";
+  const etat = typeof val === "string" ? val : (val ? "actif" : "ferme");
+  if (etat === "actif") {
+    el.textContent = "Steam : actif";
+    el.style.color = "var(--green)";
+  } else if (etat === "connexion") {
+    el.textContent = "Steam : connexion…";
+    el.style.color = "var(--yellow)";
+  } else {
+    el.textContent = "Steam : fermé";
+    el.style.color = "var(--yellow)";
+  }
 }
 
 /* ==================== ÉVÉNEMENTS PUSH PYTHON -> JS ==================== */
+
+window.__got_on_steam_state = function (etat) {
+  majBadgeSteam(etat);
+};
 
 window.__got_on_ws_state = function (etat) {
   state.wsEtat = etat;
@@ -390,7 +403,8 @@ window.__got_on_serveur = function (payload) {
   rendreJoueursServeur(st);
   rendreBanniereMission(payload.prochaine_mission || null);
   majBoutonRejoindre();
-  if (typeof payload.steam_ok === "boolean") majBadgeSteam(payload.steam_ok);
+  if (typeof payload.steam_etat === "string") majBadgeSteam(payload.steam_etat);
+  else if (typeof payload.steam_ok === "boolean") majBadgeSteam(payload.steam_ok);
 };
 
 let _modsManquantsMission = [];
